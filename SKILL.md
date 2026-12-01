@@ -81,15 +81,18 @@ Then author ONLY the two story-specific art files:
    - Provide **dense background crowds (`crowd`)** of **6–8 depth-scaled figures** pushed to the far left/right wings (`x=35..360` and `x=1480..1800`, `opacity: 0.74`) so they frame scenes without overlapping foreground actors.
    - Provide **reusable iconic set-piece `prop`s** (rituals, thrones, altars, weapons, vehicles, `bridal-bed`, etc.) instead of writing bespoke per-scene HTML/SVG files.
 
-### Step 3: Pilot Preview Gate (Before Full Series)
+### Step 3: HARD STOP — 2-Minute Pilot Preview Gate (Mandatory Before Part 02+)
 
-1. Author `data/part01.json` (or a 2-minute pilot) and run `node scripts/build-series.mjs part01`.
+**HARD STOP GATE: NEVER author `part02.json` .. `partNN.json` before completing this gate.**
+
+1. Author **ONLY** `data/part01.json` (or a 2-minute pilot) and run `node scripts/build-series.mjs part01`.
 2. **Windows Studio Asset Rule:** `build-series.mjs` MUST copy `assets/` as a **real local directory** inside each `build/partXX/assets/`. NEVER use `mklink /J` junctions or `mklink /D` symlinks — HyperFrames Studio rejects realpaths resolving outside the project root with `403 Forbidden`.
-3. Launch HyperFrames Studio preview for the user and wait for visual approval before authoring the remaining parts:
+3. **Start HyperFrames Studio live right now** as a background daemon and hand the user the clickable preview URL (`http://localhost:3003/#project/part01_16x9`):
    ```powershell
-   node .agents/skills/hyperframes/scripts/plugin-cli.mjs preview build/part01 --port 3003
+   node .agents/skills/hyperframes/scripts/plugin-cli.mjs preview build/part01_16x9 --foreground --port 3003
    ```
-   *(Or `npx hyperframes preview build/part01 --port 3003` if installed globally/locally.)*
+   *(Or `npx hyperframes preview build/part01_16x9 --foreground --port 3003` if installed globally/locally.)*
+4. **STOP and wait** for the user to watch the first 2 minutes and explicitly approve the rigs, emotions, pacing, and backgrounds before authoring Parts 02..NN.
 
 ### Step 4: Single-Session Data-Driven JSON Authoring
 
@@ -162,3 +165,4 @@ powershell -ExecutionPolicy Bypass -File scripts\render-all.ps1 -StartPart 1 -En
 | "Cap characters at 2–4 so layout is simpler" | Drops named characters mentioned in narration, breaking story accuracy | Support unlimited `char` with automatic wide-row (5–7) and 2-row (8+) layout |
 | "Soften/censor dark plot beats, invent extra drama, or add personal commentary/morals" | Violates source fidelity and breaks the direct, chronological storytelling style | Tell the canonical story start-to-finish directly without censoring facts, inventing plot, or inserting personal opinions |
 | "Write the entire story script in one short 7k-char pass" | Compresses a 45-minute canonical story into a rushed 9-minute summary, losing all raw detail | Follow Step 0.5: audit canonical beats, write act-by-act (6–10 acts), and verify `chars / 775` matches target duration before handoff |
+| "Author Parts 02..NN right away to save turns without launching Studio Preview first" | If rigs, emotions, or staging have issues, every part has to be redone — wasting tokens | **HARD STOP at Step 3:** launch live HyperFrames Studio on Part 01 / first 2 minutes and wait for explicit user approval before authoring Part 02+ |
