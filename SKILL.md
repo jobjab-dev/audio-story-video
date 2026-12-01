@@ -1,6 +1,6 @@
 ---
 name: audio-story-video
-description: Use when turning a narrated audio file (MP3, WAV, M4A, audiobook, folklore, history, or podcast) into a multi-part animated HyperFrames video series with character rigs, backgrounds, and narration-synced scenes, especially when minimizing AI token usage, avoiding Studio 403 errors on Windows, or rendering long videos on a standard laptop.
+description: Use when creating a multi-part animated HyperFrames story video from either a story topic/idea (needing script + audio first) or an existing narrated audio file (MP3, WAV, M4A, audiobook, folklore, history, or podcast), especially when minimizing AI token usage, staying strictly faithful to the source, avoiding Studio 403 errors on Windows, or rendering long videos on a standard laptop.
 ---
 
 # Audio-to-Animated-Story Video (HyperFrames Data-Driven Pipeline)
@@ -15,7 +15,7 @@ Turn any long narrated audio file into a complete, narration-synced animated Hyp
 
 | Phase | Artifact Produced | Token / Runtime Rule |
 |---|---|---|
-| **0. Align** | Aspect ratio (`16:9` default), art style, subtitles (`off` default) | Ask before drawing rigs or backgrounds |
+| **0. Intake & Style** | Topic/source, audience, narration tone, aspect ratio (`16:9`), art style, subtitles (`off`) | Always ask first; if no audio yet, write faithful start-to-finish script before Step 1 |
 | **1. Audio & Text** | `audio/chunks/partXX.m4a` + `transcripts/parts_compact/partXX.txt` | Transcribe **once**; compact `start-end\|text` local `0..300s` |
 | **2. Core & Art** | `engine/` + `assets/characters.svg` + `scripts/` | Copy `templates/`; author only story rigs & backgrounds |
 | **3. Pilot Gate** | `build/part01` live in HyperFrames Studio | Real copied `assets/` (no junctions); wait for user approval |
@@ -25,12 +25,22 @@ Turn any long narrated audio file into a complete, narration-synced animated Hyp
 
 ## Step-by-Step Pipeline
 
-### Step 0: Align Before Generating Assets
+### Step 0: Story Intake, Audience & Style Alignment (Ask First)
 
-Before writing rigs or backgrounds, confirm three items with the user if not already stated:
-1. **Aspect ratio:** Default `16:9` (`1920×1080`, 30 fps); confirm if `9:16` is wanted instead.
-2. **Visual style & genre:** Period/culture, color palette, and cast list.
-3. **Subtitles / title card:** Default **no subtitles** (only an opening title card on Part 01 Scene 1).
+Whether the user starts with just a **story idea/topic** or already has a **narrated audio file**, ask and confirm these items before writing any script, rigs, or backgrounds:
+1. **Story & starting point:** What story, literature, history, or topic? Do they already have a recorded/TTS audio file, or should we write the narration script first?
+2. **Target audience:** Who is this video for (e.g., general YouTube listeners, folklore/history fans, students)?
+3. **Narration & storytelling style** (offer the proven default style when unspecified):
+   - **Visual & easy to follow:** Tell the story chronologically from **beginning to end** so listeners clearly picture every event.
+   - **Direct & uncensored:** Report dark, tragic, violent, or mature plot events straightforwardly without sugarcoating or skipping canonical beats (keep video visuals tasteful/symbolic for platform safety, never bowdlerize the plot).
+   - **Strictly faithful — zero fabrication, zero personal opinion:** Stick strictly to the original source/transcript. Never invent new plot twists or filler episodes, and never inject personal commentary, editorializing, or moralizing lessons ("what we can learn from this...").
+4. **Video format:** Aspect ratio (`16:9` `1920×1080` 30 fps default; confirm if `9:16` is wanted), visual art style/period, and subtitles (**off** by default — opening title card on Part 01 Scene 1 only).
+
+**If starting from a topic (no audio file yet):**
+- Draft the complete start-to-finish narration script following the agreed audience & style rules above (strictly faithful, chronological, visual, uncensored, zero invented events or personal opinions).
+- Wait for user approval and the resulting audio file (voiceover or TTS) before proceeding to Step 1.
+
+**If the user already has the audio file:** Proceed directly to Step 1.
 
 ### Step 1: One-Time Audio Split & Compact Transcription
 
@@ -142,3 +152,4 @@ powershell -ExecutionPolicy Bypass -File scripts\render-all.ps1 -StartPart 1 -En
 | "Add rhythmic mouth-flapping lip-sync during `talk`" | Looks distracting and robotic over narration | Use static contextual facial `mood` + subtle head/hand gestures only |
 | "Render all parts sequentially inside this agent session" | Burns tokens polling/waiting and risks shell timeouts or OOM | Deliver `scripts/render-all.ps1` with `--low-memory-mode` for 0-token offline rendering |
 | "Cap characters at 2–4 so layout is simpler" | Drops named characters mentioned in narration, breaking story accuracy | Support unlimited `char` with automatic wide-row (5–7) and 2-row (8+) layout |
+| "Soften/censor dark plot beats, invent extra drama, or add personal commentary/morals" | Violates source fidelity and breaks the direct, chronological storytelling style | Tell the canonical story start-to-finish directly without censoring facts, inventing plot, or inserting personal opinions |
