@@ -25,20 +25,28 @@ Turn any long narrated audio file into a complete, narration-synced animated Hyp
 
 ## Step-by-Step Pipeline
 
-### Step 0: Story Intake, Audience & Style Alignment (Ask First)
+### Step 0: Story Intake, Audience, Length & Style Alignment (Ask First)
 
 Whether the user starts with just a **story idea/topic** or already has a **narrated audio file**, ask and confirm these items before writing any script, rigs, or backgrounds:
 1. **Story & starting point:** What story, literature, history, or topic? Do they already have a recorded/TTS audio file, or should we write the narration script first?
-2. **Target audience:** Who is this video for (e.g., general YouTube listeners, folklore/history fans, students)?
+2. **Target audience & duration:** Who is this video for, and what target duration is expected (default for long-form literature/folklore: **unabridged 35–60 minutes**, NEVER a 10-minute summary unless explicitly requested)?
 3. **Narration & storytelling style** (offer the proven default style when unspecified):
-   - **Visual & easy to follow:** Tell the story chronologically from **beginning to end** so listeners clearly picture every event.
-   - **Direct & uncensored:** Report dark, tragic, violent, or mature plot events straightforwardly without sugarcoating or skipping canonical beats (keep video visuals tasteful/symbolic for platform safety, never bowdlerize the plot).
-   - **Strictly faithful — zero fabrication, zero personal opinion:** Stick strictly to the original source/transcript. Never invent new plot twists or filler episodes, and never inject personal commentary, editorializing, or moralizing lessons ("what we can learn from this...").
-4. **Video format:** Aspect ratio (`16:9` `1920×1080` 30 fps default; confirm if `9:16` is wanted), visual art style/period, and subtitles (**off** by default — opening title card on Part 01 Scene 1 only).
+   - **Unabridged, visual, and chronological:** Tell the **full canonical story from beginning to end** with rich scene-by-scene detail so listeners clearly picture every event. Never compress a classic epic/folktale into a short summary.
+   - **Raw, dark, direct & uncensored:** Keep all canonical dark, tragic, brutal, cruel, or mature plot events intact and direct from the original literature/folklore — do NOT sanitize, skip, or summarize harsh events into one polite sentence (keep video visuals tasteful/symbolic for platform safety, never bowdlerize the narration).
+   - **Strictly faithful — zero fabrication, zero personal opinion:** Stick strictly to the canonical source. Never invent new plot twists, filler subplots, or modern jokes, and never inject personal commentary, editorializing, or moralizing lessons ("what we can learn from this...").
+4. **Deliverables & video format:**
+   - Aspect ratio: `16:9` (`1920×1080` full YouTube video), `9:16` (`1080×1920` per-part vertical series), or **both from the exact same `data/partXX.json`** + optional **9:16 Short highlights** and **YouTube thumbnail (`1280×720`)**.
+   - Visual art style/period and subtitles (**off** by default — opening title card on Part 01 Scene 1 only).
 
-**If starting from a topic (no audio file yet):**
-- Draft the complete start-to-finish narration script following the agreed audience & style rules above (strictly faithful, chronological, visual, uncensored, zero invented events or personal opinions).
-- Wait for user approval and the resulting audio file (voiceover or TTS) before proceeding to Step 1.
+### Step 0.5: Unabridged Canonical Script Protocol (When Starting Without Audio)
+
+**NEVER write a full-length story in a single short pass.** A single write naturally compresses a 45-minute epic into ~7,000 chars (~9 minutes). Follow this mandatory protocol:
+1. **Canonical Source Audit First:** Before writing prose, list every canonical act, chapter, character, rebirth/turning point, and dark/crucial beat from the original literature/folklore (use web search if needed to verify canonical details — never guess or invent).
+2. **Character-Count Budget Gate:** Thai narration runs at **~750–800 characters/minute** (English ~145–160 words/minute).
+   - 35–45 min Thai video → **27,000–35,000 non-whitespace Thai characters**
+   - 45–60 min Thai video → **35,000–46,000 non-whitespace Thai characters**
+3. **Act-by-Act Writing (Append Mode):** Write the script in **6–10 dedicated acts/chapters** (~4,000–5,500 chars each), appending cleanly to `script/<story>_script.txt` with zero markdown headers or stage directions so it is immediately TTS/voiceover-ready. Every act must narrate the concrete actions, dialogue beats, schemes, and raw consequences directly from the source.
+4. **Programmatic Length Check Before Handoff:** Count non-whitespace characters (`chars / 775` for Thai) and report the exact estimated duration to the user. If it falls short of the target duration, expand the under-detailed canonical acts BEFORE handing off for audio recording/TTS.
 
 **If the user already has the audio file:** Proceed directly to Step 1.
 
@@ -153,3 +161,4 @@ powershell -ExecutionPolicy Bypass -File scripts\render-all.ps1 -StartPart 1 -En
 | "Render all parts sequentially inside this agent session" | Burns tokens polling/waiting and risks shell timeouts or OOM | Deliver `scripts/render-all.ps1` with `--low-memory-mode` for 0-token offline rendering |
 | "Cap characters at 2–4 so layout is simpler" | Drops named characters mentioned in narration, breaking story accuracy | Support unlimited `char` with automatic wide-row (5–7) and 2-row (8+) layout |
 | "Soften/censor dark plot beats, invent extra drama, or add personal commentary/morals" | Violates source fidelity and breaks the direct, chronological storytelling style | Tell the canonical story start-to-finish directly without censoring facts, inventing plot, or inserting personal opinions |
+| "Write the entire story script in one short 7k-char pass" | Compresses a 45-minute canonical story into a rushed 9-minute summary, losing all raw detail | Follow Step 0.5: audit canonical beats, write act-by-act (6–10 acts), and verify `chars / 775` matches target duration before handoff |
