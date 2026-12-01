@@ -35,7 +35,7 @@ Whether the user starts with just a **story idea/topic** or already has a **narr
    - **Raw, dark, direct & uncensored:** Keep all canonical dark, tragic, brutal, cruel, or mature plot events intact and direct from the original literature/folklore — do NOT sanitize, skip, or summarize harsh events into one polite sentence (keep video visuals tasteful/symbolic for platform safety, never bowdlerize the narration).
    - **Strictly faithful — zero fabrication, zero personal opinion:** Stick strictly to the canonical source. Never invent new plot twists, filler subplots, or modern jokes, and never inject personal commentary, editorializing, or moralizing lessons ("what we can learn from this...").
 4. **Deliverables & video format:**
-   - Aspect ratio: `16:9` (`1920×1080` full YouTube video), `9:16` (`1080×1920` per-part vertical series), or **both from the exact same `data/partXX.json`** + optional **9:16 Short highlights** and **YouTube thumbnail (`1280×720`)**.
+   - Default deliverable pack from ONE `data/partXX.json`: **Full story in `16:9` (`1920×1080` YouTube video)** + **5–6 `9:16` (`1080×1920`) Highlight Shorts** sliced from the most iconic scenes + **`1280×720` YouTube thumbnail** (only generate full-length `9:16` parts if explicitly requested).
    - Visual art style/period and subtitles (**off** by default — opening title card on Part 01 Scene 1 only).
 
 ### Step 0.5: Unabridged Canonical Script Protocol (When Starting Without Audio)
