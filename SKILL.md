@@ -22,6 +22,7 @@ Turn any long narrated audio file into a complete, narration-synced animated Hyp
 | **4. Author JSON** | `data/part01.json` .. `data/partNN.json` | Single session; batch-read 3–4 transcripts, batch-write 3–4 JSONs |
 | **5. Build & Check** | `build/part01/` .. `build/partNN/` | `node scripts/build-series.mjs all` + Node validator (`node --check`) |
 | **6. Render** | `renders/partXX.mp4` + `renders/full_story.mp4` | Hand user offline `render-all.ps1` (**0 AI tokens**) |
+| **7. YouTube Pack** | `YOUTUBE_METADATA.md` + `youtube_thumbnail_*.png` (`1280×720`) | Clean AI art + real Thai font hook overlay; exact chapter timestamps from `data/partXX.json` |
 
 ## Step-by-Step Pipeline
 
@@ -151,6 +152,18 @@ NEVER render all parts inline inside the AI conversation. Give the user the offl
 powershell -ExecutionPolicy Bypass -File scripts\render-all.ps1 -StartPart 1 -EndPart 9 -Concat
 ```
 `render-all.ps1` auto-detects FFmpeg & HyperFrames CLI, renders **one part at a time** with `--low-memory-mode --quality looks` (safe for 16 GB RAM laptops), skips already-rendered MP4s for instant resume, writes a **UTF-8 without BOM** `concat.txt`, and concatenates via `ffmpeg -f concat -safe 0 -i concat.txt -c copy`.
+
+### Step 7: YouTube Publishing Package (Thumbnail + Title + Timestamped Description)
+
+Produce a ready-to-paste publishing pack for every story:
+1. **High-CTR Thumbnail (`1280×720` PNG) with Crisp Hook Text:**
+   - Generate **text-free** 16:9 artwork first (never let an image generator render Thai text directly — it garbles Thai vowels/tone marks).
+   - Composite bold, high-contrast **Story Title + punchy Hook badge** onto the `1280×720` artwork using real local fonts (`NotoSerifThai.ttf` / system bold font) via FFmpeg `drawtext` or headless HTML-to-PNG so every letter is razor-sharp and readable on mobile.
+2. **`YOUTUBE_METADATA.md`:**
+   - **3 Title options** (viral hook, canonical unabridged, dark/raw tone).
+   - **Hook-first Description** (strictly faithful summary, no personal preachiness) followed by **exact clickable YouTube Chapter Timestamps** (`00:00`, `05:00`, ...) computed programmatically from cumulative `data/part01.json`..`partNN.json` durations and scene `start` offsets.
+   - **Shorts Pack:** Title, hook line, and hashtags for each of the 5–6 `9:16` highlight Shorts.
+   - **SEO Tags & Hashtags.**
 
 ## Strict Prohibitions & Red Flags
 
