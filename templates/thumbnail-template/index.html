@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1280, height=720" />
+  <title>YouTube 1280x720 High-CTR Thumbnail</title>
+  <style>
+    @font-face {
+      font-family: 'NotoSerifThai';
+      src: url('./assets/fonts/NotoSerifThai.ttf') format('truetype');
+      font-weight: 400 900;
+      font-style: normal;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 1280px;
+      height: 720px;
+      overflow: hidden;
+      background: #120a08;
+      color: #FFFDF5;
+      font-family: 'NotoSerifThai', sans-serif;
+    }
+
+    #stage {
+      position: relative;
+      width: 1280px;
+      height: 720px;
+      overflow: hidden;
+      background: #120a08;
+    }
+
+    .thumb-layer {
+      position: absolute;
+      inset: 0;
+      width: 1280px;
+      height: 720px;
+      pointer-events: none;
+      overflow: hidden;
+    }
+
+    .thumb-bg-svg svg,
+    .thumb-bg-img {
+      position: absolute;
+      inset: 0;
+      width: 1280px;
+      height: 720px;
+      object-fit: cover;
+      display: block;
+    }
+
+    .thumb-bg-blur {
+      transform: scale(1.06);
+      filter: blur(4px) brightness(0.76) saturate(1.08);
+    }
+
+    .thumb-actor-wrap {
+      position: absolute;
+      width: 320px;
+      height: 480px;
+      transform-origin: 160px 150px; /* Face-anchored for crisp 60-65% close-up framing */
+      filter: drop-shadow(0 14px 20px rgba(0, 0, 0, 0.72));
+    }
+
+    .thumb-actor-wrap.is-silhouette {
+      filter: brightness(0.06) contrast(1.25) drop-shadow(0 0 18px rgba(255, 224, 102, 0.55));
+    }
+
+    .thumb-actor-wrap svg {
+      width: 320px;
+      height: 480px;
+      overflow: visible;
+    }
+
+    .thumb-text-svg {
+      position: absolute;
+      inset: 0;
+      width: 1280px;
+      height: 720px;
+      overflow: visible;
+      filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.78));
+    }
+  </style>
+</head>
+<body>
+  <div id="stage" data-composition-id="thumb" data-width="1280" data-height="720" data-duration="1.0"></div>
+
+  <script src="./assets/gsap.min.js"></script>
+  <script src="./assets/characters.js"></script>
+  <script src="./assets/backgrounds.js"></script>
+  <script src="./thumb-data.js"></script>
+  <script src="./thumb-engine.js"></script>
+</body>
+</html>

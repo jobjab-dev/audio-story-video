@@ -102,6 +102,15 @@ html, body {
   pointer-events: none;
 }
 
+/* Optional per-shot scene lighting tint harmonization on #actor-layer */
+#actor-layer.light-day { filter: none; }
+#actor-layer.light-warm { filter: brightness(1.03) saturate(1.08) sepia(0.08); }
+#actor-layer.light-sunset { filter: brightness(0.96) saturate(1.18) sepia(0.20) hue-rotate(-8deg); }
+#actor-layer.light-night { filter: brightness(0.76) contrast(1.08) saturate(0.78) hue-rotate(12deg); }
+#actor-layer.light-firelight { filter: brightness(1.02) contrast(1.06) saturate(1.24) sepia(0.22) hue-rotate(-12deg); }
+#actor-layer.light-underwater { filter: brightness(0.84) contrast(1.05) saturate(0.80) hue-rotate(24deg); }
+#actor-layer.light-storm { filter: brightness(0.78) contrast(1.14) saturate(0.68) hue-rotate(8deg); }
+
 .actor-wrap {
   position: absolute;
   width: 320px;

@@ -1,4 +1,4 @@
-// Usage: node scripts/build-series.mjs [01..11 | all]
+// Usage: node scripts/build-series.mjs [01..NN | all]
 // Builds lightweight 16:9 data-driven HyperFrames projects in build/partXX/ from data/partXX.json
 import fs from "node:fs";
 import path from "node:path";
@@ -12,6 +12,24 @@ const chunksDir = path.join(rootDir, "audio", "chunks");
 const buildRoot = path.join(rootDir, "build");
 
 const XF = 0.4;
+
+function readStoryMeta() {
+  const cfgPath = path.join(engineDir, "story-config.js");
+  if (!fs.existsSync(cfgPath)) {
+    return { hasConfig: false, title: null, defaultBg: null };
+  }
+  const src = fs.readFileSync(cfgPath, "utf8");
+  const titleMatch = src.match(/\btitle\s*:\s*["']([^"']+)["']/);
+  const bgMatch = src.match(/\bdefaultBg\s*:\s*["']([^"']+)["']/);
+  return {
+    hasConfig: true,
+    cfgPath,
+    title: titleMatch ? titleMatch[1] : null,
+    defaultBg: bgMatch ? bgMatch[1] : null
+  };
+}
+
+const storyMeta = readStoryMeta();
 
 function buildPart(num) {
   const partId = `part${num}`;
@@ -28,9 +46,12 @@ function buildPart(num) {
   fs.mkdirSync(path.join(outAssets, "fonts"), { recursive: true });
   fs.mkdirSync(path.join(outAssets, "audio"), { recursive: true });
 
-  // Copy engine + shared assets locally (required for HyperFrames Studio preview realpath check)
+  // Copy engine + shared assets locally (required for HyperFrames Studio preview realpath check on Windows)
   for (const f of ["engine.js", "backgrounds.js", "fx.css"]) {
     fs.copyFileSync(path.join(engineDir, f), path.join(outDir, f));
+  }
+  if (storyMeta.hasConfig) {
+    fs.copyFileSync(storyMeta.cfgPath, path.join(outDir, "story-config.js"));
   }
   fs.copyFileSync(path.join(assetsDir, "gsap.min.js"), path.join(outAssets, "gsap.min.js"));
   fs.copyFileSync(path.join(assetsDir, "characters.js"), path.join(outAssets, "characters.js"));
@@ -42,7 +63,10 @@ function buildPart(num) {
   const audioFile = fs.existsSync(m4aSrc) ? `${partId}.m4a` : `${partId}.mp3`;
   fs.copyFileSync(fs.existsSync(m4aSrc) ? m4aSrc : mp3Src, path.join(outAssets, "audio", audioFile));
 
-  // Normalize scenes
+  const fallbackBg = storyMeta.defaultBg || spec.defaultBg || (scenes[0] && scenes[0].bg) || "default";
+  const pageTitle = storyMeta.title || spec.title || "Animated Story";
+
+  // Normalize scenes while preserving all v2 fields
   const norm = scenes.map((s, idx) => ({
     id: `s${String(idx + 1).padStart(4, "0")}`,
     gi: idx,
@@ -51,7 +75,7 @@ function buildPart(num) {
     os: Number(s.start),
     oe: Number(s.end),
     cont: Boolean(s.cont),
-    bg: s.bg || "suphan-village-day",
+    bg: s.bg || fallbackBg,
     char: Array.isArray(s.char) ? s.char : [],
     pose: Array.isArray(s.pose) ? s.pose : [],
     mood: Array.isArray(s.mood) ? s.mood : undefined,
@@ -61,9 +85,16 @@ function buildPart(num) {
     staging: s.staging || undefined,
     shot: s.shot || "wide",
     transition: s.transition || undefined,
+    lighting: s.lighting || undefined,
+    grade: s.grade || undefined,
+    focus: s.focus !== undefined ? s.focus : undefined,
+    facing: Array.isArray(s.facing) ? s.facing : undefined,
+    actionType: Array.isArray(s.actionType) ? s.actionType : undefined,
+    beats: Array.isArray(s.beats) ? s.beats : undefined,
     fx: Array.isArray(s.fx) ? s.fx : [],
     cam: s.cam || "zoom-in",
     title: s.title || undefined,
+    theme: s.theme || undefined,
     seed: idx + 1 + Number(num) * 100
   }));
 
@@ -75,18 +106,25 @@ function buildPart(num) {
 
   const clipDivs = norm
     .map((s, idx) => {
-      const clipDur = Number((Math.min(dur, idx < norm.length - 1 ? s.end + XF : s.end) - s.start).toFixed(2));
+      const nextScene = idx < norm.length - 1 ? norm[idx + 1] : null;
+      const overlap =
+        !nextScene || nextScene.transition === "cut" || nextScene.transition === "dip"
+          ? 0
+          : XF;
+      const clipDur = Number((Math.min(dur, s.end + overlap) - s.start).toFixed(2));
       const track = (idx % 2) + 1;
       return `      <div id="${s.id}" class="clip scene" data-start="${s.start}" data-duration="${clipDur}" data-track-index="${track}" data-track-kind="graphics" style="z-index:${idx + 1}" data-layout-allow-overflow data-layout-allow-overlap><div class="scene-inner"></div></div>`;
     })
     .join("\n");
+
+  const configScriptTag = storyMeta.hasConfig ? `\n    <script src="story-config.js"></script>` : "";
 
   const html = `<!doctype html>
 <html lang="th" data-resolution="landscape">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1920, height=1080" />
-    <title>ขุนช้างขุนแผน — ${partId}</title>
+    <title>${pageTitle} — ${partId}</title>
     <script src="assets/gsap.min.js"></script>
     <script src="assets/characters.js"></script>
     <script src="assets/anim-helpers.js"></script>
@@ -109,7 +147,7 @@ ${clipDivs}
       <audio id="narration" class="clip" src="assets/audio/${audioFile}" data-start="0" data-duration="${dur}" data-track-index="10" data-volume="1"></audio>
     </div>
     <script src="data.js"></script>
-    <script src="backgrounds.js"></script>
+    <script src="backgrounds.js"></script>${configScriptTag}
     <script src="engine.js"></script>
   </body>
 </html>

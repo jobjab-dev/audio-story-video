@@ -2,13 +2,14 @@
 
 An AI agent skill for turning any narrated audio file (MP3, WAV, M4A, audiobook, folklore, history, or podcast) into a multi-part animated **HyperFrames** video series with minimal AI token usage and 0-token offline rendering.
 
-## Highlights
+## Highlights (Core Engine v2)
 
-- **Data-Driven Architecture:** One reusable GSAP/SVG scene engine (`templates/engine.js`) + compact per-part JSON (`data/partXX.json`) instead of hand-written per-scene HTML or parallel episode subagents.
-- **Parent-Child Character Rigs:** Head, back-hair, and arms nested inside `.part-torso` so bowing/leaning never detaches limbs.
-- **Unlimited Cast & Auto-Staging:** Supports 1–7 characters in a wide row and 8+ in automatic 2-row depth layout, plus 6–8 figure background crowds (`villagers`, `courtiers`, `soldiers`, `bandits`, `monks`).
-- **Contextual Emotions (No Constant Mouth-Flapping):** 8 facial moods (`calm`, `happy`, `love`, `sad`, `angry`, `shock`, `smirk`, `stern`) with teardrops, blush, sweat drops, and reusable set-piece staging (`courtship`, `intimate` + `bridal-bed`, rituals, battles).
-- **Windows-Safe Preview & 0-Token Offline Render:** Copies real `assets/` per part (no `mklink /J` junctions that trigger HyperFrames Studio `403 Forbidden`) and includes a portable `templates/render-all.ps1` (`--low-memory-mode --quality looks` + FFmpeg `-c copy` concat).
+- **Data-Driven Core Engine v2 (Zero AI Images Default):** Option A Pure 2D SVG Code v2 pairs one reusable GSAP/SVG scene engine (`templates/engine.js`) + per-story config (`templates/story-config.example.js`) + compact per-part JSON (`data/partXX.json`) — zero hand-written per-scene HTML, zero parallel episode subagents, and zero AI image generation by default. Option B HD-2D Cinema Diorama v2 (Three.js + standee lighting harmonization, subtle `FogExp2`, soft sprite particles, `fgProps`, config-driven `STORY.props`/`crowds`) is available when AI art is requested.
+- **Articulated Character Rigs v2 (`templates/build-character-rig.mjs`):** Nested `.part-torso` hierarchy with optional 2-joint elbow forearms (`.part-forearm-l` / `.part-forearm-r`), dynamic `.part-pupils` eye-gaze, cel-shading shadow overlays, secondary motion layers (`.part-hair-back`, `.part-sabai-tail`), and `data-scale` → `CharacterRig.SCALE_MAP` so child/short rigs never detach limbs.
+- **Rich Storytelling & Mid-Scene Acting (`data/partXX.json`):** Supports unlimited cast (1–7 wide row, 8+ 2-row depth), mid-scene `beats` (`mood`, `action`, `gaze`, `fx`), `lighting` & `grade` harmonization, `focus` speaker emphasis, `facing`, `shot` (`wide` / `medium` / `closeup`), `transition` (`crossfade` / `dip` / `cut` / `dream-dissolve`), Title Card themes (`T1`..`T6`), and expanded `pose` / `cam` / `fx` vocabularies — with zero robotic mouth-flapping.
+- **Zero-Chrome QA Gate (`templates/qa-series.mjs`):** Single <2-second Node check (`--all --check-rig --check-meta --check-shorts`) validating syntax, zero CDN URLs, timestamps, rig joint geometry, `YOUTUBE_METADATA.md` (`<= 95` UTF-16 char titles & Facebook description separation), and Shorts structure with 0 Chrome instances and 0 vision tokens.
+- **Broadcast Audio Mastering & Real-Audio Soundscape (`templates/mix-soundscape.mjs`):** Offline `render-all.ps1` supports `-MasterAudio` (`-14 LUFS` voice mastering) and optional `-Theme` / `-AudioLib` FFmpeg `sidechaincompress` auto-ducking over real royalty-free audio in `assets/audio-library/` (strictly zero synthetic SFX).
+- **Deterministic Shorts Engine v2 & High-CTR Thumbnail Kit:** Reusable native `1080×1920` `templates/shorts-template/` + `templates/render-shorts.ps1` (deterministic seek & `moodShift` resets) and `1280×720` `templates/thumbnail-template/` (`versus-split`, `hero-closeup`, `mystery-reveal`, Pure SVG or Hybrid AI BG).
 
 ## Install
 
@@ -22,9 +23,16 @@ Or copy this repository into your global agent skills directory (`~/.agents/skil
 
 ## Contents
 
-- `SKILL.md` — Complete step-by-step workflow, scene JSON contract, and anti-pattern guardrails
-- `templates/engine.js` — Reusable 16:9 (`1920×1080`) data-driven GSAP scene & emotion engine
-- `templates/anim-helpers.js` — Deterministic calm choreography helpers (`hideUntil`, `reveal`, `idleLife`, `walkCycle`, `talkGesture`, `actionBeat`)
-- `templates/fx.css` — Atmospheric overlays (fog, candle flicker, vignette, flash, title card)
-- `templates/build-series.mjs` — Deterministic builder compiling `data/partXX.json` into self-contained `build/partXX/` projects
-- `templates/render-all.ps1` — Portable sequential low-memory offline batch renderer & FFmpeg concatenator
+- `SKILL.md` — Complete step-by-step workflow, v2 scene JSON contract, and anti-pattern guardrails
+- `templates/engine.js` — Reusable 16:9 (`1920×1080`) Core Engine v2 (lighting/grade harmonization, `beats`, `focus`, `shot`, `transition`, `T1`..`T6` title cards)
+- `templates/story-config.example.js` — Per-story configuration template (`engine/story-config.js`) keeping `engine.js` 100% generic
+- `templates/anim-helpers.js` — Deterministic calm choreography helpers (`hideUntil`, `reveal`, `idleLife`, `walkCycle`, `talkGesture`, `actionBeat`, 2-joint forearms & `.part-pupils` gaze)
+- `templates/fx.css` — Atmospheric overlays (lighting/grade filters, fog, candle flicker, fireflies, dust-motes, snow, speedlines, vignette, flash, title cards `T1`..`T6`)
+- `templates/build-character-rig.mjs` — Compiles `assets/characters.svg` → `assets/characters.js` (including `CharacterRig.SCALE_MAP` from `data-scale`)
+- `templates/build-series.mjs` — Deterministic builder compiling `data/partXX.json` into self-contained `build/partXX/` projects (real copied `assets/`, zero CDN URLs)
+- `templates/qa-series.mjs` — Fast zero-Chrome QA gate (`--all --check-rig --check-meta --check-shorts --check-audio`)
+- `templates/mix-soundscape.mjs` — Offline `-14 LUFS` voice mastering & optional `sidechaincompress` auto-ducking with real royalty-free audio (zero synthetic SFX)
+- `templates/render-all.ps1` — Portable sequential low-memory offline batch renderer (`-MasterAudio`, `-Theme`, `-AudioLib`, `-Concat`)
+- `templates/render-shorts.ps1` — Offline sequential `1080×1920` Shorts batch renderer
+- `templates/shorts-template/` — Reusable deterministic native `9:16` Shorts Engine v2 (`index.html`, `shorts-fx.css`, `shorts-engine.js`, `data.example.js`, `hyperframes.json`)
+- `templates/thumbnail-template/` — Reusable `1280×720` High-CTR Thumbnail kit (`versus-split`, `hero-closeup`, `mystery-reveal`)

@@ -1,4 +1,4 @@
-/* shorts-engine.js — Reusable Data-Driven Native 1080x1920 (9:16) HyperFrames Shorts Engine
+/* shorts-engine.js — Reusable Data-Driven Native 1080x1920 (9:16) HyperFrames Shorts Engine v2
  * Optical Center: (540, 960) | Hook Banner: y=85..340 | Subtitles: y=1410..1620 | Safe Margin: y>1620 & x>900
  *
  * To build a new Short, copy templates/shorts-template/, copy story assets (gsap.min.js, characters.js,
@@ -14,6 +14,16 @@
   }
 
   const SVG_NS = "http://www.w3.org/2000/svg";
+  const LIGHTING_CLASSES = [
+    "light-day",
+    "light-warm",
+    "light-sunset",
+    "light-night",
+    "light-firelight",
+    "light-underwater",
+    "light-storm"
+  ];
+  const RICH_MOODS = new Set(["happy", "love", "sad", "angry", "shock", "smirk", "stern"]);
 
   const stageEl = document.getElementById("stage");
   const audioEl = document.getElementById("narration-audio");
@@ -102,67 +112,135 @@
     gold: rand() > 0.65
   }));
 
-  // Apply expressive facial mood cleanly inside canonical 320x480 head
-  function applyMood(svgEl, mood) {
-    if (!svgEl) return;
-    const head = svgEl.querySelector(".part-head");
-    if (!head) return;
-    const browL = head.querySelector(".part-brow-l");
-    const browR = head.querySelector(".part-brow-r");
-    const mouth = head.querySelector(".part-mouth-smile");
+  // Resolve per-character [eyeY, mouthY] in canonical 320x480 rig coordinates
+  function getFaceY(charId) {
+    const map =
+      (DATA.faceY && DATA.faceY[charId]) ||
+      (window.STORY_CONFIG && window.STORY_CONFIG.faceY && window.STORY_CONFIG.faceY[charId]) ||
+      (window.FACE_Y && window.FACE_Y[charId]);
+    return Array.isArray(map) && map.length >= 2 ? map : [138, 164];
+  }
 
-    // Reset default
-    if (browL) { browL.setAttribute("d", "M128,122 Q140,117 151,122"); browL.setAttribute("stroke-width", "3.6"); }
-    if (browR) { browR.setAttribute("d", "M169,122 Q180,117 192,122"); browR.setAttribute("stroke-width", "3.6"); }
-    if (mouth) { mouth.setAttribute("d", "M148,162 Q160,168 172,162"); mouth.setAttribute("stroke-width", "3.4"); }
-
-    if (mood === "angry") {
-      if (browL) { browL.setAttribute("d", "M124,113 L154,126"); browL.setAttribute("stroke-width", "5.5"); }
-      if (browR) { browR.setAttribute("d", "M196,113 L166,126"); browR.setAttribute("stroke-width", "5.5"); }
-      if (mouth) { mouth.setAttribute("d", "M142,167 Q160,152 178,167"); mouth.setAttribute("stroke-width", "5.0"); }
-    } else if (mood === "shock") {
-      if (browL) { browL.setAttribute("d", "M126,112 Q140,104 152,114"); browL.setAttribute("stroke-width", "4.8"); }
-      if (browR) { browR.setAttribute("d", "M168,114 Q180,104 194,112"); browR.setAttribute("stroke-width", "4.8"); }
-      if (mouth) { mouth.setAttribute("d", "M149,161 Q160,178 171,161 Q160,152 149,161"); mouth.setAttribute("stroke-width", "4.8"); }
-    } else if (mood === "smirk") {
-      if (browL) { browL.setAttribute("d", "M126,120 Q140,112 152,121"); browL.setAttribute("stroke-width", "4.5"); }
-      if (browR) { browR.setAttribute("d", "M168,118 Q182,107 195,115"); browR.setAttribute("stroke-width", "4.5"); }
-      if (mouth) { mouth.setAttribute("d", "M144,162 Q164,173 182,154"); mouth.setAttribute("stroke-width", "4.6"); }
-    } else if (mood === "stern") {
-      if (browL) { browL.setAttribute("d", "M126,118 L153,124"); browL.setAttribute("stroke-width", "4.8"); }
-      if (browR) { browR.setAttribute("d", "M194,118 L167,124"); browR.setAttribute("stroke-width", "4.8"); }
-      if (mouth) { mouth.setAttribute("d", "M146,164 L174,164"); mouth.setAttribute("stroke-width", "4.2"); }
+  // Build rich FACE_Y-aware SVG mood group (blush, heart, tears, sweat, angry-vein, expressive brows & mouth)
+  function buildMoodMarkup(charId, mood) {
+    const fy = getFaceY(charId);
+    const ey = fy[0];
+    const my = fy[1];
+    const by = ey - 13;
+    let h = "";
+    if (mood === "happy") {
+      h += `<ellipse cx="131" cy="${ey + 13}" rx="10" ry="5.5" fill="#e57373" opacity="0.44"/>`;
+      h += `<ellipse cx="189" cy="${ey + 13}" rx="10" ry="5.5" fill="#e57373" opacity="0.44"/>`;
+      h += `<path d="M128,${by} Q140,${by - 8} 151,${by - 1}" fill="none" stroke="#2A1B14" stroke-width="3.8" stroke-linecap="round"/>`;
+      h += `<path d="M169,${by - 1} Q180,${by - 8} 192,${by}" fill="none" stroke="#2A1B14" stroke-width="3.8" stroke-linecap="round"/>`;
+      h += `<path class="mood-mouth" d="M145,${my - 1} Q160,${my + 13} 175,${my - 1}" fill="none" stroke="#2A1B14" stroke-width="3.6" stroke-linecap="round"/>`;
+    } else if (mood === "love") {
+      h += `<ellipse cx="130" cy="${ey + 13}" rx="12" ry="6.5" fill="#f06292" opacity="0.54"/>`;
+      h += `<ellipse cx="190" cy="${ey + 13}" rx="12" ry="6.5" fill="#f06292" opacity="0.54"/>`;
+      h += `<path d="M128,${by + 1} Q140,${by - 6} 151,${by - 2}" fill="none" stroke="#2A1B14" stroke-width="3.6" stroke-linecap="round"/>`;
+      h += `<path d="M169,${by - 2} Q180,${by - 6} 192,${by + 1}" fill="none" stroke="#2A1B14" stroke-width="3.6" stroke-linecap="round"/>`;
+      h += `<path class="mood-mouth" d="M148,${my} Q160,${my + 10} 172,${my}" fill="none" stroke="#8C2F2B" stroke-width="3.6" stroke-linecap="round"/>`;
+      h += `<path class="mood-accent" d="M210,${ey - 12} C210,${ey - 18} 218,${ey - 18} 218,${ey - 12} C218,${ey - 6} 210,${ey} 210,${ey} C210,${ey} 202,${ey - 6} 202,${ey - 12} C202,${ey - 18} 210,${ey - 18} 210,${ey - 12} Z" fill="#f48fb1" opacity="0.9"/>`;
     } else if (mood === "sad") {
-      if (browL) { browL.setAttribute("d", "M126,125 Q140,115 152,118"); browL.setAttribute("stroke-width", "4.0"); }
-      if (browR) { browR.setAttribute("d", "M168,118 Q180,115 194,125"); browR.setAttribute("stroke-width", "4.0"); }
-      if (mouth) { mouth.setAttribute("d", "M146,168 Q160,158 174,168"); mouth.setAttribute("stroke-width", "4.0"); }
-    } else if (mood === "happy" || mood === "love") {
-      if (browL) { browL.setAttribute("d", "M128,118 Q140,111 151,118"); browL.setAttribute("stroke-width", "3.8"); }
-      if (browR) { browR.setAttribute("d", "M169,118 Q180,111 192,118"); browR.setAttribute("stroke-width", "3.8"); }
-      if (mouth) { mouth.setAttribute("d", "M145,159 Q160,174 175,159"); mouth.setAttribute("stroke-width", "4.0"); }
+      h += `<path d="M128,${by + 4} Q140,${by - 1} 152,${by - 5}" fill="none" stroke="#2A1B14" stroke-width="3.8" stroke-linecap="round"/>`;
+      h += `<path d="M168,${by - 5} Q180,${by - 1} 192,${by + 4}" fill="none" stroke="#2A1B14" stroke-width="3.8" stroke-linecap="round"/>`;
+      h += `<path class="mood-mouth" d="M147,${my + 6} Q160,${my - 5} 173,${my + 6}" fill="none" stroke="#2A1B14" stroke-width="3.6" stroke-linecap="round"/>`;
+      h += `<path class="mood-tear" d="M137,${ey + 8} Q133,${ey + 18} 137,${ey + 21} Q141,${ey + 18} 137,${ey + 8} Z" fill="#81d4fa" stroke="#29b6f6" stroke-width="1" opacity="0.92"/>`;
+      h += `<path class="mood-tear" d="M183,${ey + 8} Q179,${ey + 18} 183,${ey + 21} Q187,${ey + 18} 183,${ey + 8} Z" fill="#81d4fa" stroke="#29b6f6" stroke-width="1" opacity="0.92"/>`;
+    } else if (mood === "angry") {
+      h += `<path d="M126,${by - 6} L154,${by + 6}" fill="none" stroke="#2A1B14" stroke-width="4.8" stroke-linecap="round"/>`;
+      h += `<path d="M194,${by - 6} L166,${by + 6}" fill="none" stroke="#2A1B14" stroke-width="4.8" stroke-linecap="round"/>`;
+      h += `<path class="mood-mouth" d="M145,${my + 4} Q160,${my - 8} 175,${my + 4} Q160,${my + 12} 145,${my + 4} Z" fill="#6b1a18" stroke="#2A1B14" stroke-width="3"/>`;
+      h += `<path class="mood-accent" d="M196,${by - 12} L204,${by - 4} M204,${by - 12} L196,${by - 4}" stroke="#c62828" stroke-width="3.2" stroke-linecap="round" opacity="0.9"/>`;
+    } else if (mood === "shock") {
+      h += `<path d="M127,${by - 5} Q140,${by - 14} 152,${by - 4}" fill="none" stroke="#2A1B14" stroke-width="4" stroke-linecap="round"/>`;
+      h += `<path d="M168,${by - 4} Q180,${by - 14} 193,${by - 5}" fill="none" stroke="#2A1B14" stroke-width="4" stroke-linecap="round"/>`;
+      h += `<ellipse class="mood-mouth" cx="160" cy="${my + 3}" rx="9" ry="10.5" fill="#5D221F" stroke="#2A1B14" stroke-width="3"/>`;
+      h += `<path class="mood-tear" d="M198,${ey - 10} Q193,${ey + 2} 198,${ey + 6} Q203,${ey + 2} 198,${ey - 10} Z" fill="#81d4fa" stroke="#0288d1" stroke-width="1.2" opacity="0.92"/>`;
+    } else if (mood === "smirk") {
+      h += `<path d="M128,${by + 1} Q140,${by - 2} 152,${by + 2}" fill="none" stroke="#2A1B14" stroke-width="4" stroke-linecap="round"/>`;
+      h += `<path d="M168,${by - 2} Q180,${by - 11} 192,${by - 2}" fill="none" stroke="#2A1B14" stroke-width="4" stroke-linecap="round"/>`;
+      h += `<path class="mood-mouth" d="M145,${my + 3} Q162,${my + 6} 177,${my - 6}" fill="none" stroke="#2A1B14" stroke-width="3.8" stroke-linecap="round"/>`;
+    } else if (mood === "stern") {
+      h += `<path d="M127,${by + 1} L153,${by + 4}" fill="none" stroke="#2A1B14" stroke-width="4.4" stroke-linecap="round"/>`;
+      h += `<path d="M167,${by + 4} L193,${by + 1}" fill="none" stroke="#2A1B14" stroke-width="4.4" stroke-linecap="round"/>`;
+      h += `<path class="mood-mouth" d="M146,${my + 2} L174,${my + 2}" fill="none" stroke="#2A1B14" stroke-width="3.8" stroke-linecap="round"/>`;
     }
+    return h;
+  }
+
+  // Pre-mount deterministic mood layers (initial + any moodShift target) on an actor's .part-head
+  function mountMoodLayers(svgEl, charId, moods) {
+    const head = svgEl ? svgEl.querySelector(".part-head") : null;
+    if (!head) return { baseFaceEls: [], moodGroups: {} };
+
+    const baseFaceEls = Array.from(head.querySelectorAll('[class*="part-mouth-"], [class*="part-brow"]'));
+    const moodGroups = {};
+    const uniqueMoods = Array.from(new Set((moods || []).filter((m) => RICH_MOODS.has(m))));
+
+    uniqueMoods.forEach((m) => {
+      const g = document.createElementNS(SVG_NS, "g");
+      g.setAttribute("class", "part-mood mood-" + m);
+      g.setAttribute("opacity", "0");
+      g.innerHTML = buildMoodMarkup(charId, m);
+      head.appendChild(g);
+      moodGroups[m] = g;
+    });
+
+    return { baseFaceEls, moodGroups };
+  }
+
+  // Schedule exact mood visibility via GSAP timeline .set() (100% seek-reversible)
+  function scheduleMoodOnTimeline(tl, actor, mood, time) {
+    if (!actor || !actor.moodGroups) return;
+    const isCalm = !mood || mood === "calm" || !actor.moodGroups[mood];
+    if (actor.baseFaceEls.length) {
+      tl.set(actor.baseFaceEls, { opacity: isCalm ? 1 : 0 }, time);
+    }
+    Object.keys(actor.moodGroups).forEach((m) => {
+      tl.set(actor.moodGroups[m], { opacity: !isCalm && m === mood ? 1 : 0 }, time);
+    });
+  }
+
+  // Enforce exact mood visibility directly inside syncToTime(t) for arbitrary forward/backward seeks
+  function enforceActorMood(actor, mood) {
+    if (!actor || !actor.moodGroups) return;
+    const isCalm = !mood || mood === "calm" || !actor.moodGroups[mood];
+    if (actor.baseFaceEls.length) {
+      gsap.set(actor.baseFaceEls, { opacity: isCalm ? 1 : 0 });
+    }
+    Object.keys(actor.moodGroups).forEach((m) => {
+      gsap.set(actor.moodGroups[m], { opacity: !isCalm && m === mood ? 1 : 0 });
+    });
   }
 
   // Respect canonical child/short scaling map (if story defines CHAR_SCALE_MAP or DATA.charScaleMap)
   function getCharScale(charId, explicitScale) {
     if (typeof explicitScale === "number") return explicitScale;
-    const map = DATA.charScaleMap || window.CHAR_SCALE_MAP || (window.CharacterRig && window.CharacterRig.SCALE_MAP);
-    return (map && typeof map[charId] === "number") ? map[charId] : 1.0;
+    const map =
+      DATA.charScaleMap ||
+      (window.STORY_CONFIG && window.STORY_CONFIG.charScaleMap) ||
+      window.CHAR_SCALE_MAP ||
+      (window.CharacterRig && window.CharacterRig.SCALE_MAP);
+    return map && typeof map[charId] === "number" ? map[charId] : 1.0;
   }
 
-  // Mount a character inside a foot-anchored wrapper (320x480)
-  function createActor(charId, mood, flip) {
+  // Mount a character inside a foot-anchored wrapper (320x480) with pre-mounted mood layers
+  function createActor(charId, initialMood, flip, extraMoods) {
     const wrap = document.createElement("div");
     wrap.className = "actor-wrap";
     const svg = document.createElementNS(SVG_NS, "svg");
     svg.setAttribute("viewBox", "0 0 320 480");
     wrap.appendChild(svg);
     window.CharacterRig.mount(svg, charId);
-    applyMood(svg, mood);
+    const moodList = [initialMood].concat(extraMoods || []);
+    const { baseFaceEls, moodGroups } = mountMoodLayers(svg, charId, moodList);
+    const actor = { wrap, svg, charId, initialMood: initialMood || "calm", baseFaceEls, moodGroups };
+    enforceActorMood(actor, actor.initialMood);
     if (flip) {
       svg.style.transform = "scaleX(-1)";
     }
-    return { wrap, svg };
+    return actor;
   }
 
   // Render deterministic background SVG
@@ -173,12 +251,32 @@
     return (built.far || "") + (built.mid || "") + (built.near || "");
   }
 
+  function resolveShotLighting(sh) {
+    const raw =
+      sh.lighting ||
+      (DATA.bgLighting && DATA.bgLighting[sh.bg]) ||
+      (window.STORY_CONFIG && window.STORY_CONFIG.bgLighting && window.STORY_CONFIG.bgLighting[sh.bg]) ||
+      "";
+    if (!raw) return "";
+    const cls = "light-" + raw;
+    return LIGHTING_CLASSES.indexOf(cls) > -1 ? cls : "";
+  }
+
+  function applyActorLighting(lightClass) {
+    if (!actorLayer) return;
+    LIGHTING_CLASSES.forEach((cls) => {
+      if (cls !== lightClass) actorLayer.classList.remove(cls);
+    });
+    if (lightClass) actorLayer.classList.add(lightClass);
+  }
+
   const shotContainers = [];
   const master = gsap.timeline({ paused: true });
 
   DATA.shots.forEach((sh, idx) => {
     const dur = sh.end - sh.start;
     const fxSet = new Set(sh.fx || []);
+    const shotMoodActors = [];
 
     // Per-shot container inside actorLayer & bgLayer
     const bgHolder = document.createElement("div");
@@ -262,7 +360,8 @@
 
       (sh.chars || []).forEach((c) => {
         const baseScale = shotScale * getCharScale(c.id, c.scale);
-        const actor = createActor(c.id, c.mood, c.flip);
+        const shiftTo = c.moodShift && c.moodShift.to ? c.moodShift.to : null;
+        const actor = createActor(c.id, c.mood, c.flip, shiftTo ? [shiftTo] : []);
         actor.wrap.style.left = (c.x - 160) + "px";
         actor.wrap.style.top = (typeof c.y === "number" ? c.y : baseTop) + "px";
         shotActors.appendChild(actor.wrap);
@@ -271,6 +370,8 @@
         const torso = actor.svg.querySelector(".part-torso");
         const armL = actor.svg.querySelector(".part-arm-l");
         const armR = actor.svg.querySelector(".part-arm-r");
+        const forearmL = actor.svg.querySelector(".part-forearm-l");
+        const forearmR = actor.svg.querySelector(".part-forearm-r");
 
         // Snappy amplified acting motions (strictly obeying canonical 320x480 joint pivots!)
         if (c.act === "slide-right") {
@@ -295,6 +396,8 @@
             sh.start
           );
           if (armR) master.fromTo(armR, { rotation: 0, svgOrigin: "202 220" }, { rotation: -62, duration: 0.32, ease: "back.out(1.8)", svgOrigin: "202 220" }, sh.start);
+          if (forearmR) master.fromTo(forearmR, { rotation: 0, svgOrigin: "216 256" }, { rotation: -26, duration: 0.30, ease: "back.out(1.8)", svgOrigin: "216 256" }, sh.start + 0.04);
+          if (forearmL) master.fromTo(forearmL, { rotation: 0, svgOrigin: "104 256" }, { rotation: 18, duration: 0.32, ease: "power2.out", svgOrigin: "104 256" }, sh.start);
           if (torso) master.fromTo(torso, { rotation: 0, svgOrigin: "160 320" }, { rotation: 8, duration: 0.32, ease: "power2.out", svgOrigin: "160 320" }, sh.start);
         } else if (c.act === "lunge-left") {
           master.fromTo(
@@ -304,6 +407,8 @@
             sh.start
           );
           if (armR) master.fromTo(armR, { rotation: 0, svgOrigin: "202 220" }, { rotation: -58, duration: 0.32, ease: "back.out(1.8)", svgOrigin: "202 220" }, sh.start);
+          if (forearmR) master.fromTo(forearmR, { rotation: 0, svgOrigin: "216 256" }, { rotation: -24, duration: 0.30, ease: "back.out(1.8)", svgOrigin: "216 256" }, sh.start + 0.04);
+          if (forearmL) master.fromTo(forearmL, { rotation: 0, svgOrigin: "104 256" }, { rotation: 16, duration: 0.32, ease: "power2.out", svgOrigin: "104 256" }, sh.start);
           if (torso) master.fromTo(torso, { rotation: 0, svgOrigin: "160 320" }, { rotation: 8, duration: 0.32, ease: "power2.out", svgOrigin: "160 320" }, sh.start);
         } else if (c.act === "reach") {
           master.fromTo(
@@ -313,6 +418,7 @@
             sh.start
           );
           if (armR) master.fromTo(armR, { rotation: -10, svgOrigin: "202 220" }, { rotation: -84, duration: 0.45, ease: "power3.out", svgOrigin: "202 220" }, sh.start + 0.1);
+          if (forearmR) master.fromTo(forearmR, { rotation: -6, svgOrigin: "216 256" }, { rotation: -18, duration: 0.42, ease: "power3.out", svgOrigin: "216 256" }, sh.start + 0.14);
           if (head) master.fromTo(head, { rotation: 0, svgOrigin: "160 185" }, { rotation: 5, duration: 0.4, ease: "power2.out", svgOrigin: "160 185" }, sh.start + 0.1);
         } else if (c.act === "recoil") {
           master.fromTo(
@@ -324,6 +430,8 @@
           if (head) master.fromTo(head, { rotation: 0, svgOrigin: "160 185" }, { rotation: -9, duration: 0.28, ease: "power3.out", svgOrigin: "160 185" }, sh.start);
           if (armL) master.fromTo(armL, { rotation: 0, svgOrigin: "118 220" }, { rotation: 46, duration: 0.3, ease: "back.out(1.5)", svgOrigin: "118 220" }, sh.start);
           if (armR) master.fromTo(armR, { rotation: 0, svgOrigin: "202 220" }, { rotation: -46, duration: 0.3, ease: "back.out(1.5)", svgOrigin: "202 220" }, sh.start);
+          if (forearmL) master.fromTo(forearmL, { rotation: 0, svgOrigin: "104 256" }, { rotation: 32, duration: 0.28, ease: "back.out(1.6)", svgOrigin: "104 256" }, sh.start + 0.03);
+          if (forearmR) master.fromTo(forearmR, { rotation: 0, svgOrigin: "216 256" }, { rotation: -32, duration: 0.28, ease: "back.out(1.6)", svgOrigin: "216 256" }, sh.start + 0.03);
         } else if (c.act === "jump") {
           master.fromTo(
             actor.wrap,
@@ -334,6 +442,8 @@
           master.to(actor.wrap, { y: 0, scaleX: baseScale, scaleY: baseScale, duration: 0.28, ease: "bounce.out" }, sh.start + 0.24);
           if (armL) master.fromTo(armL, { rotation: 0, svgOrigin: "118 220" }, { rotation: 64, duration: 0.26, ease: "back.out(1.8)", svgOrigin: "118 220" }, sh.start);
           if (armR) master.fromTo(armR, { rotation: 0, svgOrigin: "202 220" }, { rotation: -64, duration: 0.26, ease: "back.out(1.8)", svgOrigin: "202 220" }, sh.start);
+          if (forearmL) master.fromTo(forearmL, { rotation: 0, svgOrigin: "104 256" }, { rotation: 24, duration: 0.24, ease: "back.out(1.8)", svgOrigin: "104 256" }, sh.start + 0.02);
+          if (forearmR) master.fromTo(forearmR, { rotation: 0, svgOrigin: "216 256" }, { rotation: -24, duration: 0.24, ease: "back.out(1.8)", svgOrigin: "216 256" }, sh.start + 0.02);
         } else if (c.act === "tremble") {
           master.set(actor.wrap, { scale: baseScale }, sh.start);
           for (let k = 0; k < Math.floor(dur / 0.12); k++) {
@@ -344,11 +454,16 @@
           master.set(actor.wrap, { scale: baseScale }, sh.start);
         }
 
-        // Dynamic mid-shot facial expression shift (e.g., calm -> smirk!)
-        if (c.moodShift) {
-          master.call(() => applyMood(actor.svg, c.moodShift.to), [], sh.start + c.moodShift.at);
-          master.call(() => applyMood(actor.svg, c.mood), [], sh.start + 0.01);
+        // Deterministic mid-shot facial expression shift via pre-mounted mood layers + timeline .set()
+        scheduleMoodOnTimeline(master, actor, actor.initialMood, sh.start);
+        if (c.moodShift && typeof c.moodShift.at === "number" && c.moodShift.to) {
+          scheduleMoodOnTimeline(master, actor, c.moodShift.to, sh.start + c.moodShift.at);
         }
+        shotMoodActors.push({
+          actor,
+          initialMood: actor.initialMood,
+          moodShift: c.moodShift || null
+        });
       });
     }
 
@@ -425,7 +540,12 @@
       master.call(() => { subtitleBox.innerHTML = ""; }, [], sh.start + 0.01);
     }
 
-    shotContainers.push({ sh, fxSet });
+    shotContainers.push({
+      sh,
+      fxSet,
+      lightClass: resolveShotLighting(sh),
+      moodActors: shotMoodActors
+    });
   });
 
   // Ensure exact total duration
@@ -499,26 +619,44 @@
     }
   }
 
+  // Enforce deterministic per-shot DOM state (moodShift, lighting, captions, stamp, callouts)
+  function syncShotDomState(clamped) {
+    const active = shotContainers.find((s) => clamped >= s.sh.start && clamped < s.sh.end) || shotContainers[shotContainers.length - 1];
+    if (!active) return;
+
+    applyActorLighting(active.lightClass);
+
+    const elapsed = clamped - active.sh.start;
+    active.moodActors.forEach((entry) => {
+      const targetMood =
+        entry.moodShift && typeof entry.moodShift.at === "number" && entry.moodShift.to && elapsed >= entry.moodShift.at
+          ? entry.moodShift.to
+          : entry.initialMood;
+      enforceActorMood(entry.actor, targetMood);
+    });
+
+    subtitleBox.innerHTML = active.sh.caption || "";
+    if (active.sh.stamp) {
+      comicStampText.textContent = active.sh.stamp.text;
+    }
+    if ((active.sh.shot === "prop-hero" || active.sh.shot === "dagger-hero") && Array.isArray(active.sh.callouts)) {
+      if (calloutLeftText) calloutLeftText.textContent = active.sh.callouts[0] || "";
+      if (calloutRightText) calloutRightText.textContent = active.sh.callouts[1] || "";
+    }
+  }
+
   // Sync deterministic UI + Canvas on every arbitrary seek/update
   function syncToTime(t) {
     const clamped = Math.max(0, Math.min(DATA.dur, Number(t) || 0));
     master.seek(clamped, false);
-    const active = shotContainers.find((s) => clamped >= s.sh.start && clamped < s.sh.end) || shotContainers[shotContainers.length - 1];
-    if (active) {
-      subtitleBox.innerHTML = active.sh.caption || "";
-      if (active.sh.stamp) {
-        comicStampText.textContent = active.sh.stamp.text;
-      }
-      if ((active.sh.shot === "prop-hero" || active.sh.shot === "dagger-hero") && Array.isArray(active.sh.callouts)) {
-        if (calloutLeftText) calloutLeftText.textContent = active.sh.callouts[0] || "";
-        if (calloutRightText) calloutRightText.textContent = active.sh.callouts[1] || "";
-      }
-    }
+    syncShotDomState(clamped);
     drawCanvasFX(clamped);
   }
 
   master.eventCallback("onUpdate", () => {
-    drawCanvasFX(master.time());
+    const t = master.time();
+    syncShotDomState(t);
+    drawCanvasFX(t);
   });
 
   // Initial Frame 0 render (viral cover!)

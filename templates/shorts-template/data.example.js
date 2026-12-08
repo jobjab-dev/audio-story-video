@@ -8,6 +8,7 @@
  * Supported shot types : "split-vs" | "medium" | "closeup" | "prop-hero" | "cta"
  * Supported acts       : "idle" | "slide-right" | "slide-left" | "lunge-right" | "lunge-left" | "reach" | "recoil" | "jump" | "tremble"
  * Supported moods      : "calm" | "happy" | "love" | "sad" | "angry" | "shock" | "smirk" | "stern"
+ * Supported lighting   : "day" | "warm" | "sunset" | "night" | "firelight" | "underwater" | "storm"
  * Supported cam        : "punch-zoom" | "whip-right" | "whip-left" | "zoom-in" | "zoom-out" | "static"
  * Supported fx         : "flash" | "shake" | "speedlines" | "embers" | "shockwave" | "crimson-grade" | "slash" | "shock-bolts"
  */
@@ -21,6 +22,8 @@ window.SHORT_DATA = {
   ctaSub: "กดเข้าช่องได้เลย! ▶",
   // Optional: override centerpiece SVG inside <g id="hero-prop-spin-inner"> at local origin (0, 0)
   // heroPropSvg: '<circle cx="0" cy="0" r="140" fill="#FFE45E" stroke="#1D1009" stroke-width="8" />',
+  // Optional: per-character [eyeY, mouthY] map (also reads window.STORY_CONFIG?.faceY and window.FACE_Y)
+  // faceY: { "char-hero": [134, 162], "char-villain": [138, 165] },
   // Optional: external scaling map for child/short canonical rigs (also reads window.CHAR_SCALE_MAP)
   // charScaleMap: { "char-kid": 0.68 },
   shots: [
@@ -54,6 +57,7 @@ window.SHORT_DATA = {
       start: 7.0,
       end: 11.2,
       bg: "example-bg-night",
+      lighting: "night",
       shot: "closeup",
       chars: [
         { id: "char-villain", x: 540, mood: "calm", moodShift: { at: 1.4, to: "smirk" }, act: "tremble", flip: false }
