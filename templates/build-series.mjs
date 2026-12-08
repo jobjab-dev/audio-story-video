@@ -32,6 +32,7 @@ function buildPart(num) {
   for (const f of ["engine.js", "backgrounds.js", "fx.css"]) {
     fs.copyFileSync(path.join(engineDir, f), path.join(outDir, f));
   }
+  fs.copyFileSync(path.join(assetsDir, "gsap.min.js"), path.join(outAssets, "gsap.min.js"));
   fs.copyFileSync(path.join(assetsDir, "characters.js"), path.join(outAssets, "characters.js"));
   fs.copyFileSync(path.join(assetsDir, "anim-helpers.js"), path.join(outAssets, "anim-helpers.js"));
   fs.copyFileSync(path.join(assetsDir, "fonts", "NotoSerifThai.ttf"), path.join(outAssets, "fonts", "NotoSerifThai.ttf"));
@@ -53,9 +54,13 @@ function buildPart(num) {
     bg: s.bg || "suphan-village-day",
     char: Array.isArray(s.char) ? s.char : [],
     pose: Array.isArray(s.pose) ? s.pose : [],
+    mood: Array.isArray(s.mood) ? s.mood : undefined,
     enterAt: Array.isArray(s.enterAt) ? s.enterAt : undefined,
     crowd: s.crowd || undefined,
     prop: s.prop || undefined,
+    staging: s.staging || undefined,
+    shot: s.shot || "wide",
+    transition: s.transition || undefined,
     fx: Array.isArray(s.fx) ? s.fx : [],
     cam: s.cam || "zoom-in",
     title: s.title || undefined,
@@ -82,7 +87,7 @@ function buildPart(num) {
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1920, height=1080" />
     <title>ขุนช้างขุนแผน — ${partId}</title>
-    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <script src="assets/gsap.min.js"></script>
     <script src="assets/characters.js"></script>
     <script src="assets/anim-helpers.js"></script>
     <link rel="stylesheet" href="fx.css" />

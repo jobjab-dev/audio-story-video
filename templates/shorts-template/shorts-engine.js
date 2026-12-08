@@ -1,0 +1,532 @@
+/* shorts-engine.js — Reusable Data-Driven Native 1080x1920 (9:16) HyperFrames Shorts Engine
+ * Optical Center: (540, 960) | Hook Banner: y=85..340 | Subtitles: y=1410..1620 | Safe Margin: y>1620 & x>900
+ *
+ * To build a new Short, copy templates/shorts-template/, copy story assets (gsap.min.js, characters.js,
+ * backgrounds.js, NotoSerifThai.ttf, short audio), update index.html + hyperframes.json duration/audio,
+ * and author ONLY data.js (window.SHORT_DATA).
+ */
+(function () {
+  "use strict";
+
+  const DATA = window.SHORT_DATA;
+  if (!DATA || !Array.isArray(DATA.shots)) {
+    throw new Error("window.SHORT_DATA with shots[] is required before loading shorts-engine.js");
+  }
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
+  const stageEl = document.getElementById("stage");
+  const audioEl = document.getElementById("narration-audio");
+  const camWorld = document.getElementById("cam-world");
+  const bgLayer = document.getElementById("bg-layer");
+  const gradeOverlay = document.getElementById("grade-overlay");
+  const splitLayer = document.getElementById("split-vs-layer");
+  const splitTop = document.getElementById("split-top");
+  const splitBot = document.getElementById("split-bot");
+  const actorLayer = document.getElementById("actor-layer");
+  const heroPropLayer = document.getElementById("hero-prop-layer");
+  const heroPropSpin = document.getElementById("hero-prop-spin-inner");
+  const heroPropCallouts = document.getElementById("hero-prop-callouts");
+  const calloutLeftText = document.getElementById("callout-left-text");
+  const calloutRightText = document.getElementById("callout-right-text");
+  const fxSlash = document.getElementById("fx-slash-group");
+  const fxShockBolts = document.getElementById("fx-shock-bolts");
+  const comicStamp = document.getElementById("comic-stamp");
+  const comicStampInner = document.getElementById("comic-stamp-inner");
+  const comicStampText = document.getElementById("comic-stamp-text");
+  const flashOverlay = document.getElementById("flash-overlay");
+  const hookLine1 = document.getElementById("hook-line-1");
+  const hookLine2 = document.getElementById("hook-line-2");
+  const hookPillGroup = document.getElementById("hook-pill-group");
+  const subtitleBox = document.getElementById("subtitle-box");
+  const ctaCard = document.getElementById("cta-card");
+  const ctaTopText = document.getElementById("cta-top-text");
+  const ctaSubText = document.getElementById("cta-sub-text");
+  const canvas = document.getElementById("fx-canvas");
+  const ctx = canvas.getContext("2d");
+
+  // Populate dynamic metadata & copy from window.SHORT_DATA
+  if (DATA.title) document.title = DATA.title;
+  if (stageEl && DATA.dur) stageEl.setAttribute("data-duration", String(DATA.dur));
+  if (audioEl && DATA.audioSrc) audioEl.setAttribute("src", DATA.audioSrc);
+
+  if (hookLine1 && typeof DATA.hookTop === "string") {
+    hookLine1.textContent = DATA.hookTop;
+    if (DATA.hookTopSize) hookLine1.setAttribute("font-size", String(DATA.hookTopSize));
+  }
+  if (hookLine2 && typeof DATA.hookBottom === "string") {
+    hookLine2.textContent = DATA.hookBottom;
+    if (DATA.hookBottomSize) hookLine2.setAttribute("font-size", String(DATA.hookBottomSize));
+    if (hookPillGroup && DATA.hookBottom.trim() === "") {
+      hookPillGroup.setAttribute("opacity", "0");
+    }
+  }
+  if (ctaTopText && typeof DATA.ctaTop === "string") ctaTopText.textContent = DATA.ctaTop;
+  if (ctaSubText && typeof DATA.ctaSub === "string") ctaSubText.textContent = DATA.ctaSub;
+
+  // Optional custom centerpiece hero prop SVG (rendered at local origin 0,0 inside #hero-prop-spin-inner)
+  if (DATA.heroPropSvg && heroPropSpin) {
+    heroPropSpin.innerHTML = DATA.heroPropSvg;
+  }
+  const heroPropGlint = document.getElementById("hero-prop-glint");
+
+  // Deterministic PRNG for backgrounds & canvas particles
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // Pre-generate deterministic embers & speedline rays
+  const rand = mulberry32(DATA.seed || 20261208);
+  const EMBERS = Array.from({ length: 48 }, () => ({
+    x0: rand() * 1080,
+    y0: rand() * 1920,
+    vx: (rand() - 0.5) * 90,
+    vy: -(110 + rand() * 210),
+    r: 2.5 + rand() * 5.5,
+    phase: rand() * Math.PI * 2,
+    gold: rand() > 0.35
+  }));
+
+  const SPEED_RAYS = Array.from({ length: 44 }, (_, i) => ({
+    angle: (i / 44) * Math.PI * 2 + (rand() - 0.5) * 0.05,
+    innerR: 290 + rand() * 160,
+    width: 0.012 + rand() * 0.022,
+    alpha: 0.25 + rand() * 0.45,
+    gold: rand() > 0.65
+  }));
+
+  // Apply expressive facial mood cleanly inside canonical 320x480 head
+  function applyMood(svgEl, mood) {
+    if (!svgEl) return;
+    const head = svgEl.querySelector(".part-head");
+    if (!head) return;
+    const browL = head.querySelector(".part-brow-l");
+    const browR = head.querySelector(".part-brow-r");
+    const mouth = head.querySelector(".part-mouth-smile");
+
+    // Reset default
+    if (browL) { browL.setAttribute("d", "M128,122 Q140,117 151,122"); browL.setAttribute("stroke-width", "3.6"); }
+    if (browR) { browR.setAttribute("d", "M169,122 Q180,117 192,122"); browR.setAttribute("stroke-width", "3.6"); }
+    if (mouth) { mouth.setAttribute("d", "M148,162 Q160,168 172,162"); mouth.setAttribute("stroke-width", "3.4"); }
+
+    if (mood === "angry") {
+      if (browL) { browL.setAttribute("d", "M124,113 L154,126"); browL.setAttribute("stroke-width", "5.5"); }
+      if (browR) { browR.setAttribute("d", "M196,113 L166,126"); browR.setAttribute("stroke-width", "5.5"); }
+      if (mouth) { mouth.setAttribute("d", "M142,167 Q160,152 178,167"); mouth.setAttribute("stroke-width", "5.0"); }
+    } else if (mood === "shock") {
+      if (browL) { browL.setAttribute("d", "M126,112 Q140,104 152,114"); browL.setAttribute("stroke-width", "4.8"); }
+      if (browR) { browR.setAttribute("d", "M168,114 Q180,104 194,112"); browR.setAttribute("stroke-width", "4.8"); }
+      if (mouth) { mouth.setAttribute("d", "M149,161 Q160,178 171,161 Q160,152 149,161"); mouth.setAttribute("stroke-width", "4.8"); }
+    } else if (mood === "smirk") {
+      if (browL) { browL.setAttribute("d", "M126,120 Q140,112 152,121"); browL.setAttribute("stroke-width", "4.5"); }
+      if (browR) { browR.setAttribute("d", "M168,118 Q182,107 195,115"); browR.setAttribute("stroke-width", "4.5"); }
+      if (mouth) { mouth.setAttribute("d", "M144,162 Q164,173 182,154"); mouth.setAttribute("stroke-width", "4.6"); }
+    } else if (mood === "stern") {
+      if (browL) { browL.setAttribute("d", "M126,118 L153,124"); browL.setAttribute("stroke-width", "4.8"); }
+      if (browR) { browR.setAttribute("d", "M194,118 L167,124"); browR.setAttribute("stroke-width", "4.8"); }
+      if (mouth) { mouth.setAttribute("d", "M146,164 L174,164"); mouth.setAttribute("stroke-width", "4.2"); }
+    } else if (mood === "sad") {
+      if (browL) { browL.setAttribute("d", "M126,125 Q140,115 152,118"); browL.setAttribute("stroke-width", "4.0"); }
+      if (browR) { browR.setAttribute("d", "M168,118 Q180,115 194,125"); browR.setAttribute("stroke-width", "4.0"); }
+      if (mouth) { mouth.setAttribute("d", "M146,168 Q160,158 174,168"); mouth.setAttribute("stroke-width", "4.0"); }
+    } else if (mood === "happy" || mood === "love") {
+      if (browL) { browL.setAttribute("d", "M128,118 Q140,111 151,118"); browL.setAttribute("stroke-width", "3.8"); }
+      if (browR) { browR.setAttribute("d", "M169,118 Q180,111 192,118"); browR.setAttribute("stroke-width", "3.8"); }
+      if (mouth) { mouth.setAttribute("d", "M145,159 Q160,174 175,159"); mouth.setAttribute("stroke-width", "4.0"); }
+    }
+  }
+
+  // Respect canonical child/short scaling map (if story defines CHAR_SCALE_MAP or DATA.charScaleMap)
+  function getCharScale(charId, explicitScale) {
+    if (typeof explicitScale === "number") return explicitScale;
+    const map = DATA.charScaleMap || window.CHAR_SCALE_MAP || (window.CharacterRig && window.CharacterRig.SCALE_MAP);
+    return (map && typeof map[charId] === "number") ? map[charId] : 1.0;
+  }
+
+  // Mount a character inside a foot-anchored wrapper (320x480)
+  function createActor(charId, mood, flip) {
+    const wrap = document.createElement("div");
+    wrap.className = "actor-wrap";
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 320 480");
+    wrap.appendChild(svg);
+    window.CharacterRig.mount(svg, charId);
+    applyMood(svg, mood);
+    if (flip) {
+      svg.style.transform = "scaleX(-1)";
+    }
+    return { wrap, svg };
+  }
+
+  // Render deterministic background SVG
+  function buildBgMarkup(bgId, idx) {
+    const bgLib = window.KCBackgrounds || window.StoryBackgrounds;
+    if (!bgLib || typeof bgLib.build !== "function") return "";
+    const built = bgLib.build(bgId, mulberry32(1000 + idx * 77), "sh" + idx + "_");
+    return (built.far || "") + (built.mid || "") + (built.near || "");
+  }
+
+  const shotContainers = [];
+  const master = gsap.timeline({ paused: true });
+
+  DATA.shots.forEach((sh, idx) => {
+    const dur = sh.end - sh.start;
+    const fxSet = new Set(sh.fx || []);
+
+    // Per-shot container inside actorLayer & bgLayer
+    const bgHolder = document.createElement("div");
+    bgHolder.style.cssText = "position:absolute;inset:0;opacity:0;";
+    bgHolder.innerHTML = buildBgMarkup(sh.bg, idx);
+    bgLayer.appendChild(bgHolder);
+
+    const shotActors = document.createElement("div");
+    shotActors.style.cssText = "position:absolute;inset:0;opacity:0;";
+    actorLayer.appendChild(shotActors);
+
+    // Activate shot visibility on [sh.start, sh.end)
+    master.set(bgHolder, { opacity: 1 }, sh.start);
+    master.set(shotActors, { opacity: 1 }, sh.start);
+    if (idx < DATA.shots.length - 1) {
+      master.set(bgHolder, { opacity: 0 }, sh.end);
+      master.set(shotActors, { opacity: 0 }, sh.end);
+    }
+
+    // Crimson dramatic grade
+    master.to(gradeOverlay, { opacity: fxSet.has("crimson-grade") ? 1 : 0, duration: 0.22, overwrite: "auto" }, sh.start);
+
+    // Shot type: Split-Screen VS vs Hero Prop Spin vs Character Stage vs CTA
+    if (sh.shot === "split-vs") {
+      const splitHolderTop = document.createElement("div");
+      splitHolderTop.style.cssText = "position:absolute;inset:0;opacity:0;";
+      const splitHolderBot = document.createElement("div");
+      splitHolderBot.style.cssText = "position:absolute;inset:0;opacity:0;";
+
+      const topActor = createActor(sh.topChar, sh.topMood, false);
+      topActor.wrap.style.left = "170px";
+      topActor.wrap.style.top = "920px";
+      gsap.set(topActor.wrap, { scale: 2.08 * getCharScale(sh.topChar, sh.topScale) });
+      splitHolderTop.appendChild(topActor.wrap);
+
+      const botActor = createActor(sh.botChar, sh.botMood, true);
+      botActor.wrap.style.left = "590px";
+      botActor.wrap.style.top = "1510px";
+      gsap.set(botActor.wrap, { scale: 2.08 * getCharScale(sh.botChar, sh.botScale) });
+      splitHolderBot.appendChild(botActor.wrap);
+
+      splitTop.appendChild(splitHolderTop);
+      splitBot.appendChild(splitHolderBot);
+
+      master.set([splitLayer, splitHolderTop, splitHolderBot], { opacity: 1 }, sh.start);
+      master.fromTo(topActor.wrap, { x: -160 }, { x: 20, duration: 0.42, ease: "power3.out" }, sh.start);
+      master.fromTo(botActor.wrap, { x: 160 }, { x: -20, duration: 0.42, ease: "power3.out" }, sh.start);
+      master.to(topActor.wrap, { x: 52, duration: Math.max(0.1, dur - 0.42), ease: "none" }, sh.start + 0.42);
+      master.to(botActor.wrap, { x: -52, duration: Math.max(0.1, dur - 0.42), ease: "none" }, sh.start + 0.42);
+      master.set([splitLayer, splitHolderTop, splitHolderBot], { opacity: 0 }, sh.end);
+    } else if (sh.shot === "prop-hero" || sh.shot === "dagger-hero") {
+      const targetRot = typeof sh.spinTo === "number" ? sh.spinTo : 180;
+      const callouts = Array.isArray(sh.callouts) ? sh.callouts : null;
+
+      master.set(heroPropLayer, { opacity: 1 }, sh.start);
+      master.set(heroPropCallouts, { opacity: 0 }, sh.start);
+      master.fromTo(
+        heroPropSpin,
+        { rotation: 0, scale: 0.72, svgOrigin: "0 0" },
+        { rotation: targetRot, scale: 1.08, duration: 0.65, ease: "back.out(1.45)", svgOrigin: "0 0" },
+        sh.start + 0.12
+      );
+      master.to(heroPropSpin, { scale: 1.15, duration: Math.max(0.2, dur - 0.8), ease: "sine.inOut", svgOrigin: "0 0" }, sh.start + 0.8);
+      if (heroPropGlint) {
+        master.fromTo(heroPropGlint, { opacity: 0, x: -140 }, { opacity: 0.9, x: 180, duration: 0.45, ease: "power2.out" }, sh.start + 0.62);
+        master.to(heroPropGlint, { opacity: 0, duration: 0.2 }, sh.start + 1.08);
+      }
+      if (callouts && callouts.length >= 2) {
+        master.call(() => {
+          if (calloutLeftText) calloutLeftText.textContent = callouts[0] || "";
+          if (calloutRightText) calloutRightText.textContent = callouts[1] || "";
+        }, [], sh.start + 0.01);
+        master.fromTo(heroPropCallouts, { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.32, ease: "back.out(1.7)" }, sh.start + 0.78);
+      }
+      master.set(heroPropLayer, { opacity: 0 }, sh.end);
+    } else {
+      // Mount 1-2 focal characters cleanly centered in Hero Visual Stage (optical center y=960)
+      const isClose = sh.shot === "closeup";
+      const shotScale = isClose ? 2.48 : 1.85;
+      const baseTop = isClose ? 1010 : 945;
+
+      (sh.chars || []).forEach((c) => {
+        const baseScale = shotScale * getCharScale(c.id, c.scale);
+        const actor = createActor(c.id, c.mood, c.flip);
+        actor.wrap.style.left = (c.x - 160) + "px";
+        actor.wrap.style.top = (typeof c.y === "number" ? c.y : baseTop) + "px";
+        shotActors.appendChild(actor.wrap);
+
+        const head = actor.svg.querySelector(".part-head");
+        const torso = actor.svg.querySelector(".part-torso");
+        const armL = actor.svg.querySelector(".part-arm-l");
+        const armR = actor.svg.querySelector(".part-arm-r");
+
+        // Snappy amplified acting motions (strictly obeying canonical 320x480 joint pivots!)
+        if (c.act === "slide-right") {
+          master.fromTo(
+            actor.wrap,
+            { x: 260, scaleX: baseScale * 1.06, scaleY: baseScale * 0.93 },
+            { x: 0, scaleX: baseScale, scaleY: baseScale, duration: 0.48, ease: "back.out(1.4)" },
+            sh.start
+          );
+        } else if (c.act === "slide-left") {
+          master.fromTo(
+            actor.wrap,
+            { x: -260, scaleX: baseScale * 1.06, scaleY: baseScale * 0.93 },
+            { x: 0, scaleX: baseScale, scaleY: baseScale, duration: 0.48, ease: "back.out(1.4)" },
+            sh.start
+          );
+        } else if (c.act === "lunge-right") {
+          master.fromTo(
+            actor.wrap,
+            { x: -120, scaleX: baseScale * 1.07, scaleY: baseScale * 0.92 },
+            { x: 35, scaleX: baseScale, scaleY: baseScale, duration: 0.36, ease: "power3.out" },
+            sh.start
+          );
+          if (armR) master.fromTo(armR, { rotation: 0, svgOrigin: "202 220" }, { rotation: -62, duration: 0.32, ease: "back.out(1.8)", svgOrigin: "202 220" }, sh.start);
+          if (torso) master.fromTo(torso, { rotation: 0, svgOrigin: "160 320" }, { rotation: 8, duration: 0.32, ease: "power2.out", svgOrigin: "160 320" }, sh.start);
+        } else if (c.act === "lunge-left") {
+          master.fromTo(
+            actor.wrap,
+            { x: 120, scaleX: baseScale * 1.07, scaleY: baseScale * 0.92 },
+            { x: -35, scaleX: baseScale, scaleY: baseScale, duration: 0.36, ease: "power3.out" },
+            sh.start
+          );
+          if (armR) master.fromTo(armR, { rotation: 0, svgOrigin: "202 220" }, { rotation: -58, duration: 0.32, ease: "back.out(1.8)", svgOrigin: "202 220" }, sh.start);
+          if (torso) master.fromTo(torso, { rotation: 0, svgOrigin: "160 320" }, { rotation: 8, duration: 0.32, ease: "power2.out", svgOrigin: "160 320" }, sh.start);
+        } else if (c.act === "reach") {
+          master.fromTo(
+            actor.wrap,
+            { scaleX: baseScale * 0.96, scaleY: baseScale * 1.04 },
+            { scaleX: baseScale * 1.05, scaleY: baseScale * 1.05, x: 28, duration: dur, ease: "power1.out" },
+            sh.start
+          );
+          if (armR) master.fromTo(armR, { rotation: -10, svgOrigin: "202 220" }, { rotation: -84, duration: 0.45, ease: "power3.out", svgOrigin: "202 220" }, sh.start + 0.1);
+          if (head) master.fromTo(head, { rotation: 0, svgOrigin: "160 185" }, { rotation: 5, duration: 0.4, ease: "power2.out", svgOrigin: "160 185" }, sh.start + 0.1);
+        } else if (c.act === "recoil") {
+          master.fromTo(
+            actor.wrap,
+            { x: 40, scaleX: baseScale * 0.94, scaleY: baseScale * 1.07 },
+            { x: -38, scaleX: baseScale, scaleY: baseScale, duration: 0.35, ease: "back.out(1.6)" },
+            sh.start
+          );
+          if (head) master.fromTo(head, { rotation: 0, svgOrigin: "160 185" }, { rotation: -9, duration: 0.28, ease: "power3.out", svgOrigin: "160 185" }, sh.start);
+          if (armL) master.fromTo(armL, { rotation: 0, svgOrigin: "118 220" }, { rotation: 46, duration: 0.3, ease: "back.out(1.5)", svgOrigin: "118 220" }, sh.start);
+          if (armR) master.fromTo(armR, { rotation: 0, svgOrigin: "202 220" }, { rotation: -46, duration: 0.3, ease: "back.out(1.5)", svgOrigin: "202 220" }, sh.start);
+        } else if (c.act === "jump") {
+          master.fromTo(
+            actor.wrap,
+            { y: 0, scaleX: baseScale * 1.08, scaleY: baseScale * 0.9 },
+            { y: -64, scaleX: baseScale * 0.94, scaleY: baseScale * 1.07, duration: 0.24, ease: "power2.out" },
+            sh.start
+          );
+          master.to(actor.wrap, { y: 0, scaleX: baseScale, scaleY: baseScale, duration: 0.28, ease: "bounce.out" }, sh.start + 0.24);
+          if (armL) master.fromTo(armL, { rotation: 0, svgOrigin: "118 220" }, { rotation: 64, duration: 0.26, ease: "back.out(1.8)", svgOrigin: "118 220" }, sh.start);
+          if (armR) master.fromTo(armR, { rotation: 0, svgOrigin: "202 220" }, { rotation: -64, duration: 0.26, ease: "back.out(1.8)", svgOrigin: "202 220" }, sh.start);
+        } else if (c.act === "tremble") {
+          master.set(actor.wrap, { scale: baseScale }, sh.start);
+          for (let k = 0; k < Math.floor(dur / 0.12); k++) {
+            master.to(actor.wrap, { x: k % 2 === 0 ? -4 : 4, duration: 0.11, ease: "none" }, sh.start + k * 0.12);
+          }
+          if (head) master.to(head, { rotation: 6, duration: 0.6, ease: "power2.out", svgOrigin: "160 185" }, sh.start + 0.8);
+        } else {
+          master.set(actor.wrap, { scale: baseScale }, sh.start);
+        }
+
+        // Dynamic mid-shot facial expression shift (e.g., calm -> smirk!)
+        if (c.moodShift) {
+          master.call(() => applyMood(actor.svg, c.moodShift.to), [], sh.start + c.moodShift.at);
+          master.call(() => applyMood(actor.svg, c.mood), [], sh.start + 0.01);
+        }
+      });
+    }
+
+    // Camera Juice (Punch-Zoom, Whip-Pan, Trauma Shake)
+    master.set(camWorld, { x: 0, y: 0, scale: 1, rotation: 0 }, sh.start);
+    if (sh.cam === "punch-zoom") {
+      master.fromTo(camWorld, { scale: 1.0 }, { scale: 1.13, duration: 0.28, ease: "power3.out" }, sh.start);
+      master.to(camWorld, { scale: 1.18, duration: Math.max(0.2, dur - 0.3), ease: "none" }, sh.start + 0.3);
+    } else if (sh.cam === "whip-right") {
+      master.fromTo(camWorld, { x: 160, scale: 1.08 }, { x: 0, scale: 1.12, duration: 0.28, ease: "power4.out" }, sh.start);
+    } else if (sh.cam === "whip-left") {
+      master.fromTo(camWorld, { x: -160, scale: 1.08 }, { x: 0, scale: 1.12, duration: 0.28, ease: "power4.out" }, sh.start);
+    } else if (sh.cam === "zoom-in") {
+      master.fromTo(camWorld, { scale: 1.0 }, { scale: 1.11, duration: dur, ease: "none" }, sh.start);
+    } else if (sh.cam === "zoom-out") {
+      master.fromTo(camWorld, { scale: 1.12 }, { scale: 1.0, duration: dur, ease: "power2.out" }, sh.start);
+    }
+
+    if (fxSet.has("shake")) {
+      const shakeSteps = [
+        [-18, 12], [20, -14], [-14, -10], [12, 10], [-8, 6], [6, -5], [0, 0]
+      ];
+      shakeSteps.forEach(([sx, sy], si) => {
+        master.to(camWorld, { x: sx, y: sy, duration: 0.055, ease: "none", overwrite: "auto" }, sh.start + 0.04 + si * 0.055);
+      });
+    }
+
+    // Impact Flash
+    if (fxSet.has("flash")) {
+      master.fromTo(flashOverlay, { opacity: 0.88 }, { opacity: 0, duration: 0.22, ease: "power2.out" }, sh.start + 0.02);
+    }
+
+    // Climax Diagonal Slash Arc
+    if (fxSet.has("slash")) {
+      master.fromTo(fxSlash, { opacity: 0, scale: 0.6, svgOrigin: "540 960" }, { opacity: 1, scale: 1.08, duration: 0.16, ease: "power4.out", svgOrigin: "540 960" }, sh.start + 0.05);
+      master.to(fxSlash, { opacity: 0, duration: 0.45, ease: "power2.in" }, sh.start + 0.45);
+    }
+
+    // Comic Shock Bolts
+    if (fxSet.has("shock-bolts")) {
+      master.fromTo(fxShockBolts, { opacity: 0, scale: 0.7, svgOrigin: "540 680" }, { opacity: 1, scale: 1.05, duration: 0.2, ease: "back.out(2)", svgOrigin: "540 680" }, sh.start + 0.1);
+      master.set(fxShockBolts, { opacity: 0 }, sh.end);
+    }
+
+    // Comic Exclamation Stamp
+    if (sh.stamp) {
+      const tStamp = sh.start + sh.stamp.at;
+      master.call(() => { comicStampText.textContent = sh.stamp.text; }, [], tStamp);
+      master.fromTo(comicStamp, { opacity: 0 }, { opacity: 1, duration: 0.05 }, tStamp);
+      master.fromTo(
+        comicStampInner,
+        { scale: 0.2, rotation: -18, svgOrigin: "0 0" },
+        { scale: 1.05, rotation: 6, duration: 0.28, ease: "back.out(2.2)", svgOrigin: "0 0" },
+        tStamp
+      );
+      master.set(comicStamp, { opacity: 0 }, sh.end);
+    }
+
+    // CTA End Card
+    if (sh.shot === "cta") {
+      master.fromTo(ctaCard, { opacity: 0, scale: 0.84 }, { opacity: 1, scale: 1, duration: 0.35, ease: "back.out(1.7)" }, sh.start + 0.08);
+    }
+
+    // Kinetic Subtitle Pop-In
+    if (sh.caption) {
+      master.call(() => { subtitleBox.innerHTML = sh.caption; }, [], sh.start + 0.01);
+      master.fromTo(
+        subtitleBox,
+        { opacity: 0, scale: 0.84, y: 18 },
+        { opacity: 1, scale: 1, y: 0, duration: 0.24, ease: "back.out(1.8)" },
+        sh.start + 0.02
+      );
+    } else {
+      master.call(() => { subtitleBox.innerHTML = ""; }, [], sh.start + 0.01);
+    }
+
+    shotContainers.push({ sh, fxSet });
+  });
+
+  // Ensure exact total duration
+  master.to({}, { duration: 0.01 }, Math.max(0.01, DATA.dur - 0.01));
+
+  // Pure deterministic 30fps Canvas VFX renderer driven strictly by `t`
+  function drawCanvasFX(t) {
+    ctx.clearRect(0, 0, 1080, 1920);
+    const active = shotContainers.find((s) => t >= s.sh.start && t < s.sh.end) || shotContainers[shotContainers.length - 1];
+    if (!active) return;
+
+    const { sh, fxSet } = active;
+    const localT = Math.max(0, t - sh.start);
+
+    // 1. Rotating Anime Radial Speedlines
+    if (fxSet.has("speedlines")) {
+      ctx.save();
+      ctx.translate(540, 960);
+      const rot = t * 1.4;
+      for (const ray of SPEED_RAYS) {
+        const a = ray.angle + rot;
+        const pulse = 0.72 + 0.28 * Math.sin(t * 14 + ray.angle * 7);
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * ray.innerR, Math.sin(a) * ray.innerR);
+        ctx.lineTo(Math.cos(a - ray.width) * 1250, Math.sin(a - ray.width) * 1250);
+        ctx.lineTo(Math.cos(a + ray.width) * 1250, Math.sin(a + ray.width) * 1250);
+        ctx.closePath();
+        ctx.fillStyle = ray.gold
+          ? `rgba(255, 228, 94, ${(ray.alpha * 0.45 * pulse).toFixed(3)})`
+          : `rgba(255, 253, 245, ${(ray.alpha * 0.38 * pulse).toFixed(3)})`;
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 2. Expanding Impact Shockwave Rings
+    if (fxSet.has("shockwave") && localT < 0.75) {
+      const p = localT / 0.75;
+      const r = 60 + p * 680;
+      const alpha = (1 - p) * 0.85;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(540, 960, r, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(255, 228, 94, ${alpha.toFixed(3)})`;
+      ctx.lineWidth = Math.max(2, 18 * (1 - p));
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(540, 960, r * 0.72, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(255, 253, 245, ${(alpha * 0.8).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1, 10 * (1 - p));
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 3. Floating Gold & Crimson Embers
+    if (fxSet.has("embers")) {
+      ctx.save();
+      for (const e of EMBERS) {
+        const x = ((e.x0 + e.vx * t + Math.sin(t * 2.2 + e.phase) * 28) % 1080 + 1080) % 1080;
+        const y = ((e.y0 + e.vy * t) % 1920 + 1920) % 1920;
+        const flicker = 0.45 + 0.55 * Math.sin(t * 9 + e.phase);
+        ctx.beginPath();
+        ctx.arc(x, y, e.r, 0, Math.PI * 2);
+        ctx.fillStyle = e.gold
+          ? `rgba(255, 224, 102, ${(0.75 * flicker).toFixed(3)})`
+          : `rgba(255, 92, 77, ${(0.72 * flicker).toFixed(3)})`;
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  // Sync deterministic UI + Canvas on every arbitrary seek/update
+  function syncToTime(t) {
+    const clamped = Math.max(0, Math.min(DATA.dur, Number(t) || 0));
+    master.seek(clamped, false);
+    const active = shotContainers.find((s) => clamped >= s.sh.start && clamped < s.sh.end) || shotContainers[shotContainers.length - 1];
+    if (active) {
+      subtitleBox.innerHTML = active.sh.caption || "";
+      if (active.sh.stamp) {
+        comicStampText.textContent = active.sh.stamp.text;
+      }
+      if ((active.sh.shot === "prop-hero" || active.sh.shot === "dagger-hero") && Array.isArray(active.sh.callouts)) {
+        if (calloutLeftText) calloutLeftText.textContent = active.sh.callouts[0] || "";
+        if (calloutRightText) calloutRightText.textContent = active.sh.callouts[1] || "";
+      }
+    }
+    drawCanvasFX(clamped);
+  }
+
+  master.eventCallback("onUpdate", () => {
+    drawCanvasFX(master.time());
+  });
+
+  // Initial Frame 0 render (viral cover!)
+  syncToTime(0);
+
+  window.__timelines = { root: master };
+  window.__hf = {
+    seek: syncToTime,
+    duration: DATA.dur
+  };
+})();

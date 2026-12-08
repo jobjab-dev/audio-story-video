@@ -1,0 +1,245 @@
+@font-face {
+  font-family: 'NotoSerifThai';
+  src: url('./assets/fonts/NotoSerifThai.ttf') format('truetype');
+  font-weight: 400 900;
+  font-style: normal;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: 1080px;
+  height: 1920px;
+  overflow: hidden;
+  background: #140b08;
+  color: #FFFDF5;
+  font-family: 'NotoSerifThai', sans-serif;
+}
+
+#stage {
+  position: relative;
+  width: 1080px;
+  height: 1920px;
+  overflow: hidden;
+  background: #140b08;
+}
+
+/* Camera wrapper holds BG, Characters, Props, Split-VS so punch-zoom / shake / whip-pan move the world together */
+#cam-world {
+  position: absolute;
+  inset: 0;
+  width: 1080px;
+  height: 1920px;
+  transform-origin: 540px 960px;
+  will-change: transform, filter;
+}
+
+#bg-layer {
+  position: absolute;
+  left: -420px;
+  top: 0;
+  width: 1920px;
+  height: 1920px;
+  overflow: hidden;
+}
+
+#bg-layer svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1920px;
+}
+
+/* Mood/tension color grade overlay */
+#grade-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle at 50% 48%, rgba(165, 22, 22, 0.14) 0%, rgba(45, 6, 12, 0.72) 100%);
+}
+
+/* Split-Screen VS Layer (Diagonal Manga Confrontation, optical center y=960) */
+#split-vs-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.split-pane {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+#split-top {
+  clip-path: polygon(0 0, 100% 0, 100% 45%, 0 59%);
+  background: linear-gradient(135deg, #273d5e 0%, #10192b 100%);
+}
+
+#split-bot {
+  clip-path: polygon(0 59%, 100% 45%, 100% 100%, 0 100%);
+  background: linear-gradient(135deg, #631715 0%, #240708 100%);
+}
+
+#split-divider-svg {
+  position: absolute;
+  inset: 0;
+  width: 1080px;
+  height: 1920px;
+}
+
+/* Main Actor Stage */
+#actor-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.actor-wrap {
+  position: absolute;
+  width: 320px;
+  height: 480px;
+  transform-origin: 160px 455px; /* Foot-anchored for clean squash & stretch + CHAR_SCALE_MAP */
+  filter: drop-shadow(0 16px 24px rgba(0, 0, 0, 0.65));
+}
+
+.actor-wrap svg {
+  width: 320px;
+  height: 480px;
+  overflow: visible;
+}
+
+/* Hero Centerpiece Prop Layer (e.g. rotating weapon/relic at optical center 540, 960) */
+#hero-prop-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+}
+
+/* Comic Emotion & Slash SVG Layer */
+#comic-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* Deterministic 30fps Canvas VFX (Speedlines, Embers, Shockwaves) */
+#fx-canvas {
+  position: absolute;
+  inset: 0;
+  width: 1080px;
+  height: 1920px;
+  pointer-events: none;
+}
+
+/* Impact Flash & Vignette */
+#flash-overlay {
+  position: absolute;
+  inset: 0;
+  background: #FFFDF5;
+  opacity: 0;
+  pointer-events: none;
+}
+
+#vignette-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 48%, rgba(0, 0, 0, 0) 42%, rgba(0, 0, 0, 0.78) 100%);
+}
+
+/* Top Permanent Hook Banner (y = 85..340, Frame 0 doubles as TikTok/Reels/Shorts cover!) */
+#hook-banner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1080px;
+  height: 340px;
+  padding-top: 85px;
+  background: linear-gradient(180deg, rgba(16, 8, 5, 0.92) 0%, rgba(16, 8, 5, 0.72) 72%, rgba(16, 8, 5, 0) 100%);
+  pointer-events: none;
+  z-index: 20;
+}
+
+#hook-svg {
+  width: 1080px;
+  height: 240px;
+  overflow: visible;
+  filter: drop-shadow(0 10px 16px rgba(0, 0, 0, 0.85));
+}
+
+/* Kinetic Whisper-Synced Thai Subtitles (y = 1410..1620 — strictly above Platform UI safe margin!) */
+#subtitle-zone {
+  position: absolute;
+  left: 56px;
+  right: 120px; /* Keep right edge x > 960 clear of TikTok/Reels/Shorts buttons */
+  top: 1410px;
+  height: 210px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 25;
+}
+
+#subtitle-box {
+  text-align: center;
+  font-size: 52px;
+  font-weight: 900;
+  line-height: 1.32;
+  color: #FFFDF5;
+  -webkit-text-stroke: 10px #1D1009;
+  paint-order: stroke fill;
+  text-shadow: 0 8px 14px rgba(0, 0, 0, 0.88);
+  transform-origin: center center;
+}
+
+#subtitle-box .hl-gold {
+  color: #FFE45E;
+}
+
+#subtitle-box .hl-red {
+  color: #FF5C4D;
+}
+
+/* Cliffhanger CTA End Card (safely inside Hero Visual Stage above y=1580) */
+#cta-card {
+  position: absolute;
+  left: 90px;
+  right: 130px;
+  top: 1140px;
+  padding: 36px 34px;
+  border-radius: 26px;
+  background: rgba(20, 10, 6, 0.92);
+  border: 5px solid #FFE45E;
+  text-align: center;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.85);
+  opacity: 0;
+  z-index: 30;
+}
+
+#cta-card .cta-top {
+  font-size: 48px;
+  font-weight: 900;
+  color: #FFE45E;
+  margin-bottom: 12px;
+}
+
+#cta-card .cta-sub {
+  font-size: 38px;
+  font-weight: 800;
+  color: #FFFDF5;
+  background: #B82924;
+  display: inline-block;
+  padding: 10px 30px;
+  border-radius: 999px;
+  border: 3px solid #FFE45E;
+}

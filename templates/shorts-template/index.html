@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1080, height=1920" />
+  <title>Native 9:16 Story Short</title>
+  <link rel="stylesheet" href="./shorts-fx.css" />
+</head>
+<body>
+  <!-- NOTE: Keep data-duration, hyperframes.json "duration", and <audio src> synced statically for HyperFrames CLI render -->
+  <div id="stage" data-composition-id="root" data-width="1080" data-height="1920" data-duration="35.0">
+    <audio id="narration-audio" src="./assets/audio/short01.m4a" data-track-id="narration" data-start="0" data-volume="1.0"></audio>
+
+    <div id="cam-world">
+      <div id="bg-layer"></div>
+      <div id="grade-overlay"></div>
+
+      <!-- Diagonal Split-Screen VS Layer (optical center y=960) -->
+      <div id="split-vs-layer">
+        <div id="split-top" class="split-pane"></div>
+        <div id="split-bot" class="split-pane"></div>
+        <svg id="split-divider-svg" viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg">
+          <polygon points="0,1112 1080,842 1080,886 0,1156" fill="#180A06" />
+          <polygon points="0,1124 1080,854 1080,874 0,1144" fill="#FFE45E" />
+          <path d="M520,918 L585,976 L535,994 L605,1068 L505,1006 L552,988 Z" fill="#FFFDF5" stroke="#180A06" stroke-width="6" />
+        </svg>
+      </div>
+
+      <!-- Characters Stage -->
+      <div id="actor-layer"></div>
+
+      <!-- Centerpiece Hero Prop Layer (centered at 540, 960; custom SVG injectable via SHORT_DATA.heroPropSvg) -->
+      <div id="hero-prop-layer">
+        <svg viewBox="0 0 1080 1920" width="1080" height="1920" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="bladeSteel" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#FFFDF8" />
+              <stop offset="45%" stop-color="#D2DCE6" />
+              <stop offset="100%" stop-color="#7B8B9C" />
+            </linearGradient>
+            <linearGradient id="hiltGold" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stop-color="#FFF3A8" />
+              <stop offset="50%" stop-color="#E6A92E" />
+              <stop offset="100%" stop-color="#8F5710" />
+            </linearGradient>
+          </defs>
+          <!-- Static outer anchor at optical center (540, 960) -->
+          <g transform="translate(540, 960)">
+            <!-- Inner local-origin spin/scale group (obeys SVG Transform-Origin Law) -->
+            <g id="hero-prop-spin-inner">
+              <ellipse cx="0" cy="0" rx="340" ry="120" fill="#FFE45E" opacity="0.22" />
+              <path d="M-20,-34 L265,-24 L360,0 L265,24 L-20,34 Z" fill="url(#bladeSteel)" stroke="#1D1009" stroke-width="8" stroke-linejoin="round" />
+              <line x1="-10" y1="0" x2="310" y2="0" stroke="#FFFDF5" stroke-width="5" opacity="0.85" />
+              <path d="M-38,-78 Q-12,-40 -12,0 Q-12,40 -38,78 L-10,64 Q10,32 10,0 Q10,-32 -10,-64 Z" fill="url(#hiltGold)" stroke="#1D1009" stroke-width="7" />
+              <rect x="-220" y="-22" width="188" height="44" rx="14" fill="url(#hiltGold)" stroke="#1D1009" stroke-width="7" />
+              <circle cx="-226" cy="0" r="28" fill="url(#hiltGold)" stroke="#1D1009" stroke-width="7" />
+              <circle cx="-226" cy="0" r="12" fill="#C92A22" stroke="#1D1009" stroke-width="3" />
+              <polygon id="hero-prop-glint" points="90,-48 135,-48 75,48 30,48" fill="#FFFFFF" opacity="0" />
+            </g>
+          </g>
+          <!-- Optional callout pills (populated from shot.callouts = [leftText, rightText]) -->
+          <g id="hero-prop-callouts" opacity="0">
+            <g transform="translate(240, 1140)">
+              <rect x="-165" y="-38" width="330" height="76" rx="38" fill="#B82924" stroke="#FFE45E" stroke-width="5" />
+              <text id="callout-left-text" x="0" y="14" text-anchor="middle" font-family="NotoSerifThai, sans-serif" font-size="36" font-weight="900" fill="#FFFDF5"></text>
+            </g>
+            <g transform="translate(800, 1140)">
+              <rect x="-165" y="-38" width="330" height="76" rx="38" fill="#241409" stroke="#FFE45E" stroke-width="5" />
+              <text id="callout-right-text" x="0" y="14" text-anchor="middle" font-family="NotoSerifThai, sans-serif" font-size="36" font-weight="900" fill="#FFE45E"></text>
+            </g>
+          </g>
+        </svg>
+      </div>
+
+      <!-- Comic Emotion & Slash Arc Layer -->
+      <svg id="comic-layer" viewBox="0 0 1080 1920" width="1080" height="1920" xmlns="http://www.w3.org/2000/svg">
+        <g id="fx-slash-group" opacity="0">
+          <path d="M90,1300 Q520,880 990,580 Q570,960 160,1380 Z" fill="#FFFDF5" stroke="#B82924" stroke-width="10" />
+          <path d="M120,1320 Q540,910 960,610" fill="none" stroke="#FFE45E" stroke-width="12" stroke-linecap="round" />
+        </g>
+        <g id="fx-shock-bolts" opacity="0" stroke="#180A06" stroke-width="5" stroke-linejoin="round">
+          <polygon points="180,620 245,680 212,698 275,770 185,715 215,698" fill="#FFE45E" />
+          <polygon points="880,600 815,665 848,685 785,758 875,700 845,682" fill="#FFE45E" />
+        </g>
+        <g id="comic-stamp" transform="translate(800, 640)" opacity="0">
+          <g id="comic-stamp-inner">
+            <polygon points="0,-95 32,-42 96,-64 62,-12 118,22 54,36 74,94 14,58 -36,102 -36,42 -102,48 -62,-6 -108,-54 -40,-42" fill="#C92A22" stroke="#FFE45E" stroke-width="7" />
+            <text id="comic-stamp-text" x="0" y="18" text-anchor="middle" font-family="NotoSerifThai, sans-serif" font-size="56" font-weight="900" fill="#FFFDF5" stroke="#1D1009" stroke-width="10" paint-order="stroke fill">ช็อก!</text>
+          </g>
+        </g>
+      </svg>
+    </div>
+
+    <!-- Deterministic 30fps Canvas VFX Layer (Speedlines, Embers, Shockwaves) -->
+    <canvas id="fx-canvas" width="1080" height="1920"></canvas>
+
+    <!-- Impact Flash & Vignette -->
+    <div id="flash-overlay"></div>
+    <div id="vignette-overlay"></div>
+
+    <!-- Top Permanent Hook Banner (y = 85..340, Frame 0 = Viral Cover) -->
+    <div id="hook-banner">
+      <svg id="hook-svg" viewBox="0 0 1080 240" xmlns="http://www.w3.org/2000/svg">
+        <text id="hook-line-1" x="540" y="96" text-anchor="middle"
+          font-family="NotoSerifThai, sans-serif" font-size="82" font-weight="900"
+          fill="#FFE45E" stroke="#1D1009" stroke-width="18" stroke-linejoin="round"
+          paint-order="stroke fill">บรรทัดฮุกหลัก</text>
+        <g id="hook-pill-group" transform="translate(540, 178) rotate(-1.4)">
+          <rect x="-410" y="-48" width="820" height="90" rx="16" fill="#B82924" stroke="#FFE45E" stroke-width="5" />
+          <rect x="-415" y="-53" width="830" height="100" rx="20" fill="none" stroke="#1D1009" stroke-width="6" />
+          <text id="hook-line-2" x="0" y="23" text-anchor="middle"
+            font-family="NotoSerifThai, sans-serif" font-size="68" font-weight="900"
+            fill="#FFFFFF" stroke="#1D1009" stroke-width="14" stroke-linejoin="round"
+            paint-order="stroke fill">ประโยคกระชากอารมณ์!</text>
+        </g>
+      </svg>
+    </div>
+
+    <!-- Kinetic Whisper-Synced Thai Subtitles (y = 1410..1620) -->
+    <div id="subtitle-zone">
+      <div id="subtitle-box"></div>
+    </div>
+
+    <!-- Cliffhanger CTA End Card -->
+    <div id="cta-card">
+      <div id="cta-top-text" class="cta-top">ฟังเต็มเรื่องจบในคลิปเดียว</div>
+      <div id="cta-sub-text" class="cta-sub">กดเข้าช่องได้เลย! ▶</div>
+    </div>
+  </div>
+
+  <script src="./assets/gsap.min.js"></script>
+  <script src="./assets/characters.js"></script>
+  <script src="./assets/backgrounds.js"></script>
+  <script src="./data.js"></script>
+  <script src="./shorts-engine.js"></script>
+</body>
+</html>
