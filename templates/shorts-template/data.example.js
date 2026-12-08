@@ -1,105 +1,119 @@
-/* data.example.js — Copy to data.js and fill ONLY story-specific shots!
- * Checklist when instantiating a new Short from templates/shorts-template/:
- *   1. Copy assets/: gsap.min.js, characters.js, backgrounds.js, fonts/NotoSerifThai.ttf, audio/short01.m4a
- *   2. Update index.html: #stage[data-duration] and #narration-audio[src]
- *   3. Update hyperframes.json: "name" and "duration" (must match SHORT_DATA.dur)
- *   4. Author data.js below (1.8-4.5s fast cuts; NO synthetic SFX; Preview in Studio before rendering!)
+/* data.example.js — Copy to data.js and direct a FRESH, story-specific Short every time!
  *
- * Supported shot types : "split-vs" | "medium" | "closeup" | "prop-hero" | "cta"
+ * ANTI-TEMPLATE ORIGINALITY LAW (YouTube YPP Safe):
+ *   - Reuse ONLY the deterministic engine plumbing (shorts-engine.js, CharacterRig, AnimHelpers) to save tokens.
+ *   - NEVER start every Short with the same blue/red split-vs shot or the same yellow/red tilted pill banner!
+ *   - Rotate creative openings (world-pan, hero-reveal, extreme-closeup, prop-hero, medium confrontation; use split-vs <= 1 in 5 clips with custom palette).
+ *   - Match hookStyle, palette, and atmosphere FX (fireflies, fog-drift, rain, petals, ash, embers) to the story's genre & emotion.
+ *   - HOOK FIT LAW: Keep hookTop & hookBottom <= 22 Thai characters each so they fit cleanly inside YouTube Shorts 2:3 cover thumbnails (x = 130..950, y = 215..455).
+ *
+ * Supported shot types : "world-pan" | "hero-reveal" | "extreme-closeup" | "medium" | "closeup" | "prop-hero" | "split-vs" | "cta"
+ * Supported hookStyle  : "cinematic-serif" | "ghost-mist" | "parchment-plaque" | "noir-accent" | "comic-ribbon"
  * Supported acts       : "idle" | "slide-right" | "slide-left" | "lunge-right" | "lunge-left" | "reach" | "recoil" | "jump" | "tremble"
  * Supported moods      : "calm" | "happy" | "love" | "sad" | "angry" | "shock" | "smirk" | "stern"
+ * Supported cam        : "punch-zoom" | "whip-right" | "whip-left" | "zoom-in" | "zoom-out" | "tilt-down" | "tilt-up" | "static"
+ * Supported fx         : "flash" | "shake" | "speedlines" | "embers" | "fireflies" | "fog-drift" | "rain" | "petals" | "ash" | "shockwave" | "crimson-grade" | "slash" | "shock-bolts"
  * Supported lighting   : "day" | "warm" | "sunset" | "night" | "firelight" | "underwater" | "storm"
- * Supported cam        : "punch-zoom" | "whip-right" | "whip-left" | "zoom-in" | "zoom-out" | "static"
- * Supported fx         : "flash" | "shake" | "speedlines" | "embers" | "shockwave" | "crimson-grade" | "slash" | "shock-bolts"
+ * Studio v2.2 options  :
+ *   - hookHideAfter    : seconds after which #hook-banner folds away (e.g. 3.4) so Frame 0 works as viral cover while opening the frame for the climax!
+ *   - ctaMode          : "standard" | "related-video" (shows bottom-left arrow pointing to YouTube Shorts Related Video link)
+ *   - captions         : [{ at: 0.0, text: "..." }, { at: 1.6, text: "..." }] for punchy phrase-chunk subtitles (or fallback single `caption`)
+ *   - heldProp         : per-char prop id toggling <g class="part-hand-prop" data-prop="..."> inside the character rig
  */
 window.SHORT_DATA = {
   title: "Short 01 — Climax Scene",
-  dur: 35.0,
+  dur: 30.0,
   audioSrc: "./assets/audio/short01.m4a",
-  hookTop: "บรรทัดฮุกหลัก 3-5 คำ!",
-  hookBottom: "ประโยคหักมุมช็อกคนดู!",
-  ctaTop: "ฟังเต็มเรื่อง 45 นาทีจบ",
+  hookStyle: "cinematic-serif",
+  hookHideAfter: 3.4,
+  ctaMode: "related-video",
+  relatedVideoText: "กดดูตัวเต็มด้านล่าง",
+  hookTop: "ความลับกลางป่าดึก",
+  hookBottom: "ที่ไม่เคยมีใครรอด!",
+  ctaTop: "ฟังเต็มเรื่องจบในคลิปเดียว",
   ctaSub: "กดเข้าช่องได้เลย! ▶",
-  // Optional: override centerpiece SVG inside <g id="hero-prop-spin-inner"> at local origin (0, 0)
-  // heroPropSvg: '<circle cx="0" cy="0" r="140" fill="#FFE45E" stroke="#1D1009" stroke-width="8" />',
-  // Optional: per-character [eyeY, mouthY] map (also reads window.STORY_CONFIG?.faceY and window.FACE_Y)
-  // faceY: { "char-hero": [134, 162], "char-villain": [138, 165] },
-  // Optional: external scaling map for child/short canonical rigs (also reads window.CHAR_SCALE_MAP)
-  // charScaleMap: { "char-kid": 0.68 },
+  // Optional bespoke story palette:
+  // palette: { primary: "#F5F2E6", accent: "#6CF0BE", rule: "#E8C36A", ctaBg: "rgba(8,22,24,0.92)", ctaBorder: "#6CF0BE", ctaBtnBg: "#1A6B52" },
   shots: [
     {
       start: 0.0,
-      end: 3.2,
-      bg: "example-bg-id",
-      shot: "split-vs",
-      topChar: "char-hero",
-      topMood: "angry",
-      botChar: "char-villain",
-      botMood: "smirk",
-      fx: ["flash", "shake", "speedlines", "embers", "shockwave"],
-      cam: "punch-zoom",
+      end: 3.4,
+      bg: "example-bg-night",
+      lighting: "night",
+      shot: "hero-reveal",
+      chars: [
+        { id: "char-hero", x: 540, mood: "stern", act: "idle", flip: false, revealOpacity: 0.15 }
+      ],
+      fx: ["fog-drift", "fireflies"],
+      cam: "tilt-down",
       caption: 'วินาทีที่ <span class="hl-gold">ไม่มีใครคาดคิด!</span>'
     },
     {
-      start: 3.2,
-      end: 7.0,
-      bg: "example-bg-id",
-      shot: "medium",
-      chars: [
-        { id: "char-hero", x: 320, mood: "stern", act: "lunge-right", flip: false },
-        { id: "char-villain", x: 750, mood: "angry", act: "lunge-left", flip: true }
-      ],
-      fx: ["shake", "speedlines", "embers"],
-      cam: "punch-zoom",
-      caption: 'ทั้งสองปะทะกัน <span class="hl-red">กลางดงเดือด!</span>'
-    },
-    {
-      start: 7.0,
-      end: 11.2,
+      start: 3.4,
+      end: 7.4,
       bg: "example-bg-night",
       lighting: "night",
-      shot: "closeup",
+      shot: "medium",
+      chars: [
+        { id: "char-hero", x: 310, mood: "stern", act: "lunge-right", flip: false, heldProp: "axe" },
+        { id: "char-villain", x: 770, mood: "angry", act: "lunge-left", flip: true }
+      ],
+      fx: ["shake", "fog-drift", "ash"],
+      cam: "punch-zoom",
+      captions: [
+        { at: 0.0, text: 'ทั้งสองเผชิญหน้า' },
+        { at: 1.8, text: '<span class="hl-red">กลางหมอกมืด!</span>' }
+      ]
+    },
+    {
+      start: 7.4,
+      end: 11.4,
+      bg: "example-bg-night",
+      lighting: "firelight",
+      shot: "extreme-closeup",
       chars: [
         { id: "char-villain", x: 540, mood: "calm", moodShift: { at: 1.4, to: "smirk" }, act: "tremble", flip: false }
       ],
-      fx: ["crimson-grade", "shock-bolts", "embers"],
+      fx: ["crimson-grade", "shock-bolts", "ash"],
       stamp: { text: "ปัง!", at: 1.5 },
       cam: "punch-zoom",
       caption: 'แต่ความจริงกลับ <span class="hl-red">หักมุมสุดขั้ว...</span>'
     },
     {
-      start: 11.2,
-      end: 15.8,
+      start: 11.4,
+      end: 16.0,
       bg: "example-bg-night",
       shot: "prop-hero",
       spinTo: 180,
       callouts: ["ความจริงฝั่งซ้าย!", "กับดักฝั่งขวา!"],
-      fx: ["flash", "shake", "speedlines", "embers", "crimson-grade", "shockwave"],
+      fx: ["flash", "shake", "fireflies", "crimson-grade", "shockwave"],
       cam: "punch-zoom",
       caption: '<span class="hl-gold">เฉลยจุดชี้ชะตา</span> ในเสี้ยววินาที!'
     },
     {
-      start: 15.8,
-      end: 32.5,
+      start: 16.0,
+      end: 27.4,
       bg: "example-bg-night",
+      lighting: "storm",
       shot: "closeup",
       chars: [
-        { id: "char-hero", x: 520, mood: "shock", act: "recoil", flip: false }
+        { id: "char-hero", x: 540, mood: "shock", act: "recoil", flip: false }
       ],
-      fx: ["flash", "shake", "slash", "speedlines", "embers", "crimson-grade", "shock-bolts", "shockwave"],
+      fx: ["flash", "shake", "slash", "rain", "crimson-grade", "shock-bolts"],
       stamp: { text: "ช็อก!", at: 0.2 },
       cam: "whip-right",
       caption: 'วินาทีชี้เป็นชี้ตาย <span class="hl-red">ที่เปลี่ยนทุกอย่าง!!</span>'
     },
     {
-      start: 32.5,
-      end: 35.0,
+      start: 27.4,
+      end: 30.0,
       bg: "example-bg-night",
+      lighting: "night",
       shot: "cta",
       chars: [
         { id: "char-hero", x: 540, mood: "shock", act: "idle", flip: false }
       ],
-      fx: ["crimson-grade", "embers"],
+      fx: ["fog-drift", "fireflies"],
       cam: "zoom-out",
       caption: ""
     }

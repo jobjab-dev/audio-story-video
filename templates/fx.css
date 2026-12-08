@@ -25,14 +25,42 @@
   background: radial-gradient(ellipse 78% 72% at 50% 50%, rgba(255,246,214,0.92) 0%, rgba(255,220,155,0.62) 52%, rgba(240,188,118,0.24) 100%); }
 .fx-speedlines { opacity: 0.7; }
 
-/* Scene Character Lighting Tints (.l-chars) */
+/* Scene Character Lighting Tints + Directional Rim-Light (.l-chars) */
 .l-chars.light-day { filter: none; }
 .l-chars.light-warm { filter: sepia(0.10) saturate(1.08) brightness(1.02); }
-.l-chars.light-sunset { filter: sepia(0.24) saturate(1.18) hue-rotate(-8deg) brightness(0.96); }
-.l-chars.light-night { filter: brightness(0.76) contrast(1.06) saturate(0.82) hue-rotate(10deg); }
-.l-chars.light-firelight { filter: sepia(0.28) saturate(1.24) brightness(0.95) contrast(1.05); }
-.l-chars.light-underwater { filter: saturate(0.88) hue-rotate(16deg) brightness(0.88) contrast(1.04); }
-.l-chars.light-storm { filter: brightness(0.78) contrast(1.12) saturate(0.72); }
+.l-chars.light-sunset { filter: sepia(0.24) saturate(1.18) hue-rotate(-8deg) brightness(0.96) drop-shadow(-5px -2px 0 rgba(255,198,108,0.36)); }
+.l-chars.light-night { filter: brightness(0.76) contrast(1.06) saturate(0.82) hue-rotate(10deg) drop-shadow(-5px -2px 0 rgba(140,215,255,0.30)); }
+.l-chars.light-firelight { filter: sepia(0.28) saturate(1.24) brightness(0.95) contrast(1.05) drop-shadow(5px -1px 0 rgba(255,168,68,0.42)); }
+.l-chars.light-underwater { filter: saturate(0.88) hue-rotate(16deg) brightness(0.88) contrast(1.04) drop-shadow(0 -5px 0 rgba(108,240,210,0.28)); }
+.l-chars.light-storm { filter: brightness(0.78) contrast(1.12) saturate(0.72) drop-shadow(-4px -3px 0 rgba(185,215,245,0.32)); }
+
+/* Auto-DOF Lens Blur by Shot Scale (v2.2) */
+.shot-closeup .l-far { filter: blur(4px); }
+.shot-closeup .l-mid { filter: blur(2.2px); }
+.shot-closeup .l-front { filter: blur(4.5px); }
+.shot-medium .l-far { filter: blur(1.8px); }
+.shot-medium .l-front { filter: blur(3px); }
+
+/* Cinema Letterbox Bars (flashback / dream staging) */
+.fx-letterbox-top { position: absolute; left: 0; right: 0; top: 0; height: 72px; background: #070508; z-index: 25; }
+.fx-letterbox-bot { position: absolute; left: 0; right: 0; bottom: 0; height: 72px; background: #070508; z-index: 25; }
+
+/* Ornamental Chapter Lower-Third (.chapter-card) */
+.chapter-card { position: absolute; left: 84px; bottom: 72px; z-index: 26; opacity: 0; pointer-events: none;
+  padding: 18px 34px 20px 28px; border-left: 6px solid #e6b450;
+  background: linear-gradient(90deg, rgba(16,10,14,0.88) 0%, rgba(16,10,14,0.72) 78%, rgba(16,10,14,0) 100%);
+  font-family: "NotoSerifThai", serif; font-weight: 700; font-size: 46px; line-height: 1.25; color: #f6d88c;
+  text-shadow: 0 3px 12px rgba(0,0,0,0.88); }
+.chapter-card small { display: block; font-size: 28px; font-weight: 500; color: #f7ebd2; margin-top: 4px; letter-spacing: 0.5px; }
+
+/* Optional Diegetic Numeric / Scale Counter (.metric-card — NOT spoken subtitles; for science scale/time counters) */
+.metric-card { position: absolute; right: 72px; top: 56px; z-index: 26; opacity: 0; pointer-events: none;
+  padding: 16px 28px; background: rgba(14,10,16,0.84); border: 2px solid rgba(232,184,87,0.55);
+  font-family: "NotoSerifThai", serif; text-align: right; color: #f6d88c;
+  box-shadow: 0 12px 30px rgba(0,0,0,0.48); }
+.metric-card .metric-val { font-size: 54px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.15;
+  text-shadow: 0 3px 12px rgba(0,0,0,0.85); }
+.metric-card .metric-label { font-size: 26px; font-weight: 500; color: #f4ead6; margin-top: 4px; letter-spacing: 0.4px; }
 
 /* Focus Dimming for Non-Featured Actors */
 .char-dim { opacity: 0.80; filter: brightness(0.84) saturate(0.88); }

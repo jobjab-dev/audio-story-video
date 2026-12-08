@@ -38,21 +38,43 @@ html, body {
   will-change: transform, filter;
 }
 
-#bg-layer {
+#bg-far,
+#bg-mid,
+#bg-near,
+#bg-front {
   position: absolute;
   left: -420px;
   top: 0;
   width: 1920px;
   height: 1920px;
   overflow: hidden;
+  pointer-events: none;
 }
 
-#bg-layer svg {
+#bg-far svg,
+#bg-mid svg,
+#bg-near svg,
+#bg-front svg {
   position: absolute;
   left: 0;
   top: 0;
   width: 1920px;
   height: 1920px;
+}
+
+/* Foreground framing bokeh (l-front in front of characters) */
+#bg-front {
+  filter: blur(3.5px);
+  opacity: 0.92;
+}
+
+/* Auto-DOF depth blur on closeup & extreme-closeup shots */
+.dof-active #bg-far {
+  filter: blur(5px) brightness(0.78);
+}
+
+.dof-active #bg-mid {
+  filter: blur(3px) brightness(0.82);
 }
 
 /* Mood/tension color grade overlay */
@@ -79,12 +101,12 @@ html, body {
 }
 
 #split-top {
-  clip-path: polygon(0 0, 100% 0, 100% 45%, 0 59%);
+  clip-path: polygon(0 0, 100% 0, 100% 41%, 0 53%);
   background: linear-gradient(135deg, #273d5e 0%, #10192b 100%);
 }
 
 #split-bot {
-  clip-path: polygon(0 59%, 100% 45%, 100% 100%, 0 100%);
+  clip-path: polygon(0 53%, 100% 41%, 100% 100%, 0 100%);
   background: linear-gradient(135deg, #631715 0%, #240708 100%);
 }
 
@@ -102,14 +124,14 @@ html, body {
   pointer-events: none;
 }
 
-/* Optional per-shot scene lighting tint harmonization on #actor-layer */
+/* Optional per-shot scene lighting tint + directional rim-light harmonization on #actor-layer */
 #actor-layer.light-day { filter: none; }
 #actor-layer.light-warm { filter: brightness(1.03) saturate(1.08) sepia(0.08); }
-#actor-layer.light-sunset { filter: brightness(0.96) saturate(1.18) sepia(0.20) hue-rotate(-8deg); }
-#actor-layer.light-night { filter: brightness(0.76) contrast(1.08) saturate(0.78) hue-rotate(12deg); }
-#actor-layer.light-firelight { filter: brightness(1.02) contrast(1.06) saturate(1.24) sepia(0.22) hue-rotate(-12deg); }
-#actor-layer.light-underwater { filter: brightness(0.84) contrast(1.05) saturate(0.80) hue-rotate(24deg); }
-#actor-layer.light-storm { filter: brightness(0.78) contrast(1.14) saturate(0.68) hue-rotate(8deg); }
+#actor-layer.light-sunset { filter: brightness(0.96) saturate(1.18) sepia(0.20) hue-rotate(-8deg) drop-shadow(-5px -2px 0 rgba(255, 198, 108, 0.36)); }
+#actor-layer.light-night { filter: brightness(0.76) contrast(1.08) saturate(0.78) hue-rotate(12deg) drop-shadow(-5px -2px 0 rgba(140, 215, 255, 0.32)); }
+#actor-layer.light-firelight { filter: brightness(1.02) contrast(1.06) saturate(1.24) sepia(0.22) hue-rotate(-12deg) drop-shadow(5px -1px 0 rgba(255, 168, 68, 0.44)); }
+#actor-layer.light-underwater { filter: brightness(0.84) contrast(1.05) saturate(0.80) hue-rotate(24deg) drop-shadow(0 -5px 0 rgba(108, 240, 210, 0.30)); }
+#actor-layer.light-storm { filter: brightness(0.78) contrast(1.14) saturate(0.68) hue-rotate(8deg) drop-shadow(-4px -3px 0 rgba(185, 215, 245, 0.34)); }
 
 .actor-wrap {
   position: absolute;
@@ -165,33 +187,45 @@ html, body {
   background: radial-gradient(ellipse at 50% 48%, rgba(0, 0, 0, 0) 42%, rgba(0, 0, 0, 0.78) 100%);
 }
 
-/* Top Permanent Hook Banner (y = 85..340, Frame 0 doubles as TikTok/Reels/Shorts cover!) */
+/* Top Permanent Hook Banner (y = 215..455 — 100% safe inside YouTube 2:3 Shorts Grid crop & TikTok/Reels top UI!) */
 #hook-banner {
   position: absolute;
   top: 0;
   left: 0;
   width: 1080px;
-  height: 340px;
-  padding-top: 85px;
-  background: linear-gradient(180deg, rgba(16, 8, 5, 0.92) 0%, rgba(16, 8, 5, 0.72) 72%, rgba(16, 8, 5, 0) 100%);
+  height: 480px;
+  padding-top: 215px;
+  background: linear-gradient(180deg, rgba(12, 8, 6, 0.92) 0%, rgba(12, 8, 6, 0.72) 76%, rgba(12, 8, 6, 0) 100%);
   pointer-events: none;
   z-index: 20;
 }
 
+#hook-banner.hook-style-ghost-mist {
+  background: linear-gradient(180deg, rgba(6, 18, 22, 0.94) 0%, rgba(6, 18, 22, 0.74) 76%, rgba(6, 18, 22, 0) 100%);
+}
+
+#hook-banner.hook-style-parchment-plaque {
+  background: linear-gradient(180deg, rgba(28, 16, 8, 0.88) 0%, rgba(28, 16, 8, 0.62) 76%, rgba(28, 16, 8, 0) 100%);
+}
+
+#hook-banner.hook-style-noir-accent {
+  background: linear-gradient(180deg, rgba(10, 10, 12, 0.95) 0%, rgba(10, 10, 12, 0.74) 76%, rgba(10, 10, 12, 0) 100%);
+}
+
 #hook-svg {
   width: 1080px;
-  height: 240px;
+  height: 250px;
   overflow: visible;
   filter: drop-shadow(0 10px 16px rgba(0, 0, 0, 0.85));
 }
 
-/* Kinetic Whisper-Synced Thai Subtitles (y = 1410..1620 — strictly above Platform UI safe margin!) */
+/* Kinetic Whisper-Synced Thai Subtitles (y = 1350..1540, symmetric left/right = 110px -> dead-center x = 540!) */
 #subtitle-zone {
   position: absolute;
-  left: 56px;
-  right: 120px; /* Keep right edge x > 960 clear of TikTok/Reels/Shorts buttons */
-  top: 1410px;
-  height: 210px;
+  left: 110px;
+  right: 110px; /* Symmetric 860px centered at x=540, clears right-side UI (x>970) & bottom UI (y>1580) */
+  top: 1350px;
+  height: 190px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -219,16 +253,16 @@ html, body {
   color: #FF5C4D;
 }
 
-/* Cliffhanger CTA End Card (safely inside Hero Visual Stage above y=1580) */
+/* Cliffhanger CTA End Card (dead-center horizontally at x=540, styled dynamically via DATA.hookStyle & DATA.palette) */
 #cta-card {
   position: absolute;
-  left: 90px;
-  right: 130px;
-  top: 1140px;
+  left: 110px;
+  right: 110px;
+  top: 1060px;
   padding: 36px 34px;
   border-radius: 26px;
-  background: rgba(20, 10, 6, 0.92);
-  border: 5px solid #FFE45E;
+  background: var(--cta-bg, rgba(20, 10, 6, 0.92));
+  border: 5px solid var(--cta-border, #FFE45E);
   text-align: center;
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.85);
   opacity: 0;
@@ -236,19 +270,47 @@ html, body {
 }
 
 #cta-card .cta-top {
-  font-size: 48px;
+  font-size: 46px;
   font-weight: 900;
-  color: #FFE45E;
-  margin-bottom: 12px;
+  color: var(--cta-top-color, #FFE45E);
+  margin-bottom: 14px;
 }
 
 #cta-card .cta-sub {
-  font-size: 38px;
+  font-size: 36px;
   font-weight: 800;
-  color: #FFFDF5;
-  background: #B82924;
+  color: var(--cta-btn-text, #FFFDF5);
+  background: var(--cta-btn-bg, #B82924);
   display: inline-block;
-  padding: 10px 30px;
+  padding: 10px 32px;
   border-radius: 999px;
-  border: 3px solid #FFE45E;
+  border: 3px solid var(--cta-border, #FFE45E);
+}
+
+/* Optional YouTube Shorts Related Video Pointer (bottom-left above YouTube's related-video link) */
+#related-video-cta {
+  position: absolute;
+  left: 48px;
+  bottom: 260px;
+  z-index: 30;
+  opacity: 0;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 28px;
+  border-radius: 999px;
+  background: var(--cta-bg, rgba(16, 12, 10, 0.92));
+  border: 4px solid var(--cta-border, #FFE45E);
+  color: var(--cta-btn-text, #FFFDF5);
+  font-size: 34px;
+  font-weight: 900;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.78);
+}
+
+#related-video-cta .rv-arrow {
+  display: inline-block;
+  color: var(--cta-border, #FFE45E);
+  font-size: 36px;
+  line-height: 1;
 }

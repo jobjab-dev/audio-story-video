@@ -735,8 +735,33 @@ export function auditShortsSync(rootDir) {
       const m = /\bdur\s*:\s*(\d+(?:\.\d+)?)/.exec(txt);
       if (m) dataDur = Number(m[1]);
       else report.errors.push(`[shorts:${sName}] Could not parse dur in data.js`);
+      // Hook text length & auto-fit checks (prevents overflowing YouTube Shorts 2:3 cover thumbnails!)
+      const topM = /\bhookTop\s*:\s*["'`]([^"'`]*)["'`]/.exec(txt);
+      const botM = /\bhookBottom\s*:\s*["'`]([^"'`]*)["'`]/.exec(txt);
+      for (const [label, match] of [["hookTop", topM], ["hookBottom", botM]]) {
+        if (match) {
+          const val = match[1].trim();
+          if (val.length > 28) {
+            report.errors.push(
+              `[shorts:${sName}] ${label} is too long (${val.length} > 28 chars) and will overflow YouTube Shorts thumbnail: "${val}"`
+            );
+          } else if (val.length > 22) {
+            report.warnings.push(
+              `[shorts:${sName}] ${label} (${val.length} chars > 22 recommended) may crowd YouTube Shorts thumbnail: "${val}"`
+            );
+          }
+        }
+      }
     } else {
       report.errors.push(`[shorts:${sName}] Missing data.js`);
+    }
+
+    const engPath = path.join(sDir, "shorts-engine.js");
+    if (fs.existsSync(engPath)) {
+      const engTxt = fs.readFileSync(engPath, "utf8");
+      if (!engTxt.includes("getComputedTextLength")) {
+        report.warnings.push(`[shorts:${sName}] shorts-engine.js missing getComputedTextLength() auto-fit protection`);
+      }
     }
 
     if (fs.existsSync(htmlPath)) {
@@ -772,6 +797,41 @@ export function auditShortsSync(rootDir) {
       if (maxV - minV > 0.1) {
         const desc = vals.map(([k, v]) => `${k}=${v}`).join(", ");
         report.errors.push(`[shorts:${sName}] Duration mismatch (>0.1s): ${desc}`);
+      }
+    }
+
+    // Check Shorts CSS safe-zone & symmetric centering (prevents YouTube 2:3 grid top-crop & off-center captions)
+    const cssPath = path.join(sDir, "shorts-fx.css");
+    if (fs.existsSync(cssPath)) {
+      const css = fs.readFileSync(cssPath, "utf8");
+      const hookBlock = /#hook-banner\s*\{([^}]*)\}/i.exec(css);
+      if (hookBlock) {
+        const pt = /padding-top\s*:\s*(\d+)px/i.exec(hookBlock[1]);
+        if (pt && Number(pt[1]) < 200) {
+          report.errors.push(
+            `[shorts:${sName}] #hook-banner padding-top=${pt[1]}px (<200px) will be sliced on YouTube 2:3 Shorts grid`
+          );
+        }
+      }
+      const subBlock = /#subtitle-zone\s*\{([^}]*)\}/i.exec(css);
+      if (subBlock) {
+        const lm = /\bleft\s*:\s*(\d+)px/i.exec(subBlock[1]);
+        const rm = /\bright\s*:\s*(\d+)px/i.exec(subBlock[1]);
+        if (lm && rm && Number(lm[1]) !== Number(rm[1])) {
+          report.errors.push(
+            `[shorts:${sName}] #subtitle-zone is horizontally off-center (left:${lm[1]}px vs right:${rm[1]}px — must be symmetric)`
+          );
+        }
+      }
+      const ctaBlock = /#cta-card\s*\{([^}]*)\}/i.exec(css);
+      if (ctaBlock) {
+        const lm = /\bleft\s*:\s*(\d+)px/i.exec(ctaBlock[1]);
+        const rm = /\bright\s*:\s*(\d+)px/i.exec(ctaBlock[1]);
+        if (lm && rm && Number(lm[1]) !== Number(rm[1])) {
+          report.errors.push(
+            `[shorts:${sName}] #cta-card is horizontally off-center (left:${lm[1]}px vs right:${rm[1]}px — must be symmetric)`
+          );
+        }
       }
     }
 
@@ -964,6 +1024,74 @@ export function auditMetadata(metaPath, partsData = null) {
 }
 
 /**
+ * Check 6: Cross-Video Diversity Guard against channel_style_history.json.
+ * Warns if a Short repeats the exact (hookStyle + openingShot) of any of the last 3 entries
+ * in recentShorts (excluding same-slug re-checks of the current project).
+ */
+export function auditDiversityGuard(rootDir, historyPath) {
+  const report = makeReport();
+  const root = path.resolve(rootDir || ".");
+  const candidates = [
+    historyPath,
+    path.join(root, "channel_style_history.json"),
+    path.join(path.dirname(root), "channel_style_history.json")
+  ].filter(Boolean);
+
+  const histFile = candidates.find((p) => fs.existsSync(p));
+  if (!histFile) {
+    return report;
+  }
+
+  let hist;
+  try {
+    hist = JSON.parse(fs.readFileSync(histFile, "utf8"));
+  } catch (err) {
+    report.warnings.push(`[diversity] Failed to parse ${histFile}: ${err.message}`);
+    return report;
+  }
+
+  const recentShorts = Array.isArray(hist.recentShorts) ? hist.recentShorts : [];
+  const buildDir = path.join(root, "build");
+  if (!fs.existsSync(buildDir)) return report;
+
+  const projectSlug = path.basename(root).toLowerCase();
+  const shortDirs = fs
+    .readdirSync(buildDir)
+    .filter((d) => /^short\d+$/i.test(d) && fs.statSync(path.join(buildDir, d)).isDirectory())
+    .sort();
+
+  for (const sd of shortDirs) {
+    const dataPath = path.join(buildDir, sd, "data.js");
+    if (!fs.existsSync(dataPath)) continue;
+    const text = fs.readFileSync(dataPath, "utf8");
+    const hookMatch = /\bhookStyle\s*:\s*["']([^"']+)["']/.exec(text);
+    const shotMatch = /\bshots\s*:\s*\[[\s\S]*?\bshot\s*:\s*["']([^"']+)["']/.exec(text);
+    const hookStyle = hookMatch ? hookMatch[1] : "cinematic-serif";
+    const openingShot = shotMatch ? shotMatch[1] : "";
+    if (!openingShot) continue;
+
+    const currentSlugs = new Set([projectSlug, `${projectSlug}-${sd.toLowerCase()}`, sd.toLowerCase()]);
+    const prior = recentShorts
+      .filter((entry) => entry && !currentSlugs.has(String(entry.slug || "").toLowerCase()))
+      .slice(-3);
+
+    const dup = prior.find(
+      (entry) => entry.hookStyle === hookStyle && entry.openingShot === openingShot
+    );
+    if (dup) {
+      report.warnings.push(
+        `[diversity] ${sd} repeats recentShort "${dup.slug}" combination (hookStyle="${hookStyle}", openingShot="${openingShot}") — vary opening or hookStyle to avoid YPP template flags.`
+      );
+    }
+  }
+
+  report.info.push(
+    `[diversity] Checked ${shortDirs.length} short(s) against ${path.basename(histFile)} (${recentShorts.length} history entries).`
+  );
+  return report;
+}
+
+/**
  * Orchestrate QA checks based on options.
  */
 export function runQa(opts = {}) {
@@ -1006,9 +1134,12 @@ export function runQa(opts = {}) {
     }
   }
 
-  // 4. Shorts sync
+  // 4. Shorts sync & Cross-Video Diversity Guard
   if (opts.checkShorts || opts.all) {
     mergeReports(report, auditShortsSync(root));
+  }
+  if (opts.checkShorts || opts.checkDiversity || opts.all) {
+    mergeReports(report, auditDiversityGuard(root, opts.historyPath));
   }
 
   // 5. Metadata
@@ -1030,6 +1161,7 @@ function parseCliArgs(argv) {
     checkMeta: false,
     checkAudio: false,
     checkShorts: false,
+    checkDiversity: false,
     strict: false
   };
 
@@ -1042,10 +1174,11 @@ function parseCliArgs(argv) {
     else if (arg === "--check-meta") opts.checkMeta = true;
     else if (arg === "--check-audio") opts.checkAudio = true;
     else if (arg === "--check-shorts") opts.checkShorts = true;
+    else if (arg === "--check-diversity") opts.checkDiversity = true;
     else if (arg === "--strict") opts.strict = true;
     else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: node qa-series.mjs [--root <dir>] [--part 01 | --all] [--check-rig] [--check-meta] [--check-audio] [--check-shorts] [--strict]"
+        "Usage: node qa-series.mjs [--root <dir>] [--part 01 | --all] [--check-rig] [--check-meta] [--check-audio] [--check-shorts] [--check-diversity] [--strict]"
       );
       process.exit(0);
     }

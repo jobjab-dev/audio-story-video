@@ -82,6 +82,7 @@ function buildPart(num) {
     enterAt: Array.isArray(s.enterAt) ? s.enterAt : undefined,
     crowd: s.crowd || undefined,
     prop: s.prop || undefined,
+    heldProp: Array.isArray(s.heldProp) ? s.heldProp : undefined,
     staging: s.staging || undefined,
     shot: s.shot || "wide",
     transition: s.transition || undefined,
@@ -94,6 +95,8 @@ function buildPart(num) {
     fx: Array.isArray(s.fx) ? s.fx : [],
     cam: s.cam || "zoom-in",
     title: s.title || undefined,
+    chapter: s.chapter || undefined,
+    metric: s.metric || undefined,
     theme: s.theme || undefined,
     seed: idx + 1 + Number(num) * 100
   }));

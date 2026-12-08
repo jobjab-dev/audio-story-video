@@ -92,7 +92,14 @@
       else if (cam === "push-char") span(t, { scale: baseSc, x: 0, y: 0 }, { scale: baseSc + 0.20 * m, x: 0, y: 0 }, s, A, C);
       else if (cam === "tilt-up") span(t, { scale: baseSc * 1.05, x: 0, y: -65 * m }, { scale: baseSc * 1.05, x: 0, y: 65 * m }, s, A, C);
       else if (cam === "tilt-down") span(t, { scale: baseSc * 1.05, x: 0, y: 65 * m }, { scale: baseSc * 1.05, x: 0, y: -65 * m }, s, A, C);
-      else span(t, { scale: baseSc, x: 0, y: 0 }, { scale: baseSc + 0.015 + 0.01 * m, x: 0, y: 0 }, s, A, C);
+      else {
+        span(t, { scale: baseSc, x: 0 }, { scale: baseSc + 0.015 + 0.01 * m, x: 0 }, s, A, C);
+        if (C - A > 1.2) {
+          const cyc = 3.2;
+          const reps = Math.max(0, Math.floor((C - A) / (cyc * 2)) - 1);
+          tl.fromTo(t, { y: -4 * m }, { y: 4 * m, duration: cyc, yoyo: true, repeat: reps * 2 + 1, ease: "sine.inOut", immediateRender: false }, A);
+        }
+      }
     });
   }
 
@@ -490,6 +497,13 @@
     const backProp = (isSmallFloorProp || isFullFrontProp || isFixedAltar) ? "" : wrappedProp;
     const frontProp = isSmallFloorProp ? `<g transform="translate(0,48)">${wrappedProp}</g>` : isFullFrontProp ? wrappedProp : "";
 
+    const lighting = resolveLighting(s, bg, fx);
+    const shadowFill = lighting === "night" || lighting === "storm" ? "rgba(4,8,18,0.44)"
+      : lighting === "firelight" ? "rgba(24,8,2,0.42)"
+      : lighting === "underwater" ? "rgba(4,24,34,0.38)"
+      : "rgba(18,12,8,0.32)";
+    const shadowDx = lighting === "firelight" ? -16 : (lighting === "sunset" || lighting === "night") ? 14 : 0;
+
     let stage = backProp + crowdSvg;
     chars.forEach((c, k) => {
       const pos = layout[k];
@@ -497,11 +511,13 @@
       const flip = flips[k];
       const dimCls = (n >= 2 && featured.length > 0 && featured.indexOf(k) === -1) ? ' class="char-dim"' : "";
       const tx = (pos.x - (RIG_W / 2) * charSc).toFixed(1), ty = (pos.y - RIG_FOOT * charSc).toFixed(1);
+      const sRx = (72 * charSc).toFixed(1), sRy = (16 * charSc).toFixed(1);
+      stage += `<ellipse class="char-ground-shadow" cx="${(pos.x + shadowDx).toFixed(1)}" cy="${(pos.y + 4).toFixed(1)}" rx="${sRx}" ry="${sRy}" fill="${shadowFill}"/>`;
       stage += `<g${dimCls} transform="translate(${tx},${ty}) scale(${charSc.toFixed(3)})"><g${flip ? ` transform="translate(${RIG_W},0) scale(-1,1)"` : ""}><g id="${s.id}-c${k}"></g></g></g>`;
     });
     stage += frontProp;
 
-    const lighting = resolveLighting(s, bg, fx);
+    inner.classList.add("shot-" + shot);
     inner.innerHTML =
       `<div class="shake"><div class="layer l-far">${L.far}</div><div class="layer l-mid">${midHtml}</div><div class="layer l-near">${L.near}</div>` +
       `<div class="layer l-chars light-${lighting}"><svg viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">${stage}</svg></div>` +
@@ -509,6 +525,14 @@
 
     chars.forEach((c, k) => {
       try { if (RIG && RIG.mount) RIG.mount("#" + s.id + "-c" + k, c); } catch (e) { console.warn("[engine] mount failed " + c, e); }
+      const held = Array.isArray(s.heldProp) ? s.heldProp[k] : null;
+      const actorEl = inner.querySelector("#" + s.id + "-c" + k);
+      if (actorEl) {
+        actorEl.querySelectorAll(".part-hand-prop").forEach((el) => {
+          const match = Boolean(held && el.getAttribute("data-prop") === held);
+          gsap.set(el, { opacity: match ? 1 : 0 });
+        });
+      }
     });
 
     // Dynamic set-piece prop & background animations (all local-origin safe)
@@ -585,6 +609,15 @@
       const reps = Math.max(0, Math.floor((C - A) / 5.2) - 1);
       tl.fromTo(rays, { opacity: 0.55 }, { opacity: 1.0, duration: 2.6, yoyo: true, repeat: reps * 2 + 1, ease: "sine.inOut", immediateRender: false }, A);
     }
+    const clouds = inner.querySelectorAll(".bg-cloud-drift");
+    if (clouds.length && C - A > 1.0) {
+      tl.fromTo(clouds, { x: -36 }, { x: 36, duration: Math.max(2, C - A), ease: "none", immediateRender: false }, A);
+    }
+    const foliage = inner.querySelectorAll(".bg-foliage-sway");
+    if (foliage.length && C - A > 1.0) {
+      const reps = Math.max(0, Math.floor((C - A) / 4.4) - 1);
+      tl.fromTo(foliage, { rotation: -2.2, transformOrigin: "50% 100%" }, { rotation: 2.2, transformOrigin: "50% 100%", duration: 2.2, yoyo: true, repeat: reps * 2 + 1, ease: "sine.inOut", immediateRender: false }, A);
+    }
 
     // Courtship & intimate staging choreography
     if (isCourtship && C - A > 1.0) {
@@ -659,6 +692,22 @@
       });
     }
 
+    // Automatic Active-Listener Micro-Reactions (zero tokens: idle non-talkers nod gently while partner speaks)
+    if (n >= 2 && talkers.length > 0 && (C - A) >= 4.0) {
+      const dur = C - A;
+      chars.forEach((c, k) => {
+        if (talkers.indexOf(k) > -1) return;
+        if (poses[k] !== "idle-breathing" && poses[k] !== "sit") return;
+        const headEl = inner.querySelector("#" + s.id + "-c" + k + " .part-head");
+        if (!headEl) return;
+        const nodTimes = dur >= 7.5 ? [A + dur * 0.35, A + dur * 0.72] : [A + dur * 0.45];
+        nodTimes.forEach((nt) => {
+          tl.to(headEl, { rotation: 3.8, svgOrigin: "160 185", duration: 0.24, ease: "power1.out", overwrite: "auto" }, nt);
+          tl.to(headEl, { rotation: 0, svgOrigin: "160 185", duration: 0.34, ease: "sine.inOut", overwrite: "auto" }, nt + 0.24);
+        });
+      });
+    }
+
     // Schedule mid-scene beats (action, gaze, fx) deterministically
     const shEl = inner.querySelector(".shake");
     beats.forEach((b) => {
@@ -678,6 +727,11 @@
     const add = (cls) => { const d = document.createElement("div"); d.className = "fx " + cls; inner.appendChild(d); return d; };
     const grade = s.grade && ENUMS.grade.indexOf(s.grade) > -1 ? s.grade : "none";
     if (grade !== "none") add("fx-grade-" + grade);
+    if (s.staging === "flashback" || s.staging === "dream") {
+      if (grade === "none") add("fx-grade-dream-sepia");
+      add("fx-letterbox-top");
+      add("fx-letterbox-bot");
+    }
 
     if (fx.indexOf("fog-overlay") > -1) {
       const f1 = add("fx-fog"), f2 = add("fx-fog b");
@@ -708,6 +762,56 @@
       inner.appendChild(tc);
       tl.fromTo(tc, { opacity: 0, y: 28 }, { opacity: 1, y: 0, duration: 1.2, ease: "power2.out", immediateRender: false }, A + 0.4);
       tl.to(tc, { opacity: 0, duration: 0.8, ease: "power1.in" }, Math.max(A + 2, B - 1.0));
+    }
+
+    if (s.chapter) {
+      const cc = document.createElement("div");
+      cc.className = "chapter-card";
+      const cParts = String(s.chapter).split("|");
+      cc.innerHTML = esc(cParts[0]) + (cParts[1] ? `<small>${esc(cParts[1])}</small>` : "");
+      inner.appendChild(cc);
+      const outAt = Math.min(B - 0.5, A + 4.8);
+      tl.fromTo(cc, { opacity: 0, x: -24 }, { opacity: 1, x: 0, duration: 0.65, ease: "power2.out", immediateRender: false }, A + 0.6);
+      if (outAt > A + 1.4) tl.to(cc, { opacity: 0, x: -12, duration: 0.55, ease: "power1.in" }, outAt);
+    }
+
+    if (s.metric) {
+      const mc = document.createElement("div");
+      mc.className = "metric-card";
+      const valEl = document.createElement("div");
+      valEl.className = "metric-val";
+      const lblEl = document.createElement("div");
+      lblEl.className = "metric-label";
+      mc.appendChild(valEl);
+      mc.appendChild(lblEl);
+      inner.appendChild(mc);
+
+      if (typeof s.metric === "string") {
+        const mp = s.metric.split("|");
+        valEl.textContent = mp[0] || "";
+        lblEl.textContent = mp[1] || "";
+      } else if (typeof s.metric === "object") {
+        const fromV = Number(s.metric.from) || 0;
+        const toV = Number(s.metric.to) || 0;
+        const dec = Math.max(0, Number(s.metric.decimals) || 0);
+        const pfx = s.metric.prefix ? String(s.metric.prefix) : "";
+        const sfx = s.metric.suffix ? String(s.metric.suffix) : "";
+        const fmt = (n) => pfx + n.toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec }) + sfx;
+        valEl.textContent = fmt(fromV);
+        lblEl.textContent = s.metric.label ? String(s.metric.label) : "";
+        const proxy = { v: fromV };
+        const rollEnd = Math.max(A + 0.8, B - 0.35);
+        tl.to(proxy, {
+          v: toV,
+          duration: Math.max(0.2, rollEnd - (A + 0.35)),
+          ease: "power1.inOut",
+          onUpdate: () => { valEl.textContent = fmt(proxy.v); }
+        }, A + 0.35);
+      }
+
+      tl.fromTo(mc, { opacity: 0, y: -14 }, { opacity: 1, y: 0, duration: 0.45, ease: "power2.out", immediateRender: false }, A + 0.25);
+      const mOut = Math.max(A + 1.0, B - 0.35);
+      tl.to(mc, { opacity: 0, duration: 0.35, ease: "power1.in" }, mOut);
     }
 
     add("fx-grain");
