@@ -46,6 +46,77 @@ function buildPart(num) {
   fs.mkdirSync(path.join(outAssets, "fonts"), { recursive: true });
   fs.mkdirSync(path.join(outAssets, "audio"), { recursive: true });
 
+  // Copy real local painted 16:9 AI backdrops referenced by this part when assets/bgs/ exists (Option C Hybrid; no junctions/symlinks)
+  const bgSrcDir = path.join(assetsDir, "bgs");
+  if (fs.existsSync(bgSrcDir)) {
+    const usedBgs = new Set();
+    const fbBg = storyMeta.defaultBg || spec.defaultBg || (scenes[0] && scenes[0].bg);
+    if (fbBg) usedBgs.add(fbBg);
+    for (const s of scenes) {
+      if (s && s.bg) usedBgs.add(s.bg);
+    }
+    let copiedAnyBg = false;
+    for (const bgId of usedBgs) {
+      for (const ext of [".jpg", ".png"]) {
+        const srcBg = path.join(bgSrcDir, `${bgId}${ext}`);
+        if (fs.existsSync(srcBg)) {
+          if (!copiedAnyBg) {
+            fs.mkdirSync(path.join(outAssets, "bgs"), { recursive: true });
+            copiedAnyBg = true;
+          }
+          fs.copyFileSync(srcBg, path.join(outAssets, "bgs", `${bgId}${ext}`));
+          break;
+        }
+      }
+    }
+  }
+
+  // Copy real local painted 16:9 Key-Art Cutscenes referenced by this part when assets/cutscenes/ exists (Option C Hybrid)
+  const csSrcDir = path.join(assetsDir, "cutscenes");
+  const usedCs = new Set();
+  for (const s of scenes) {
+    if (s && s.cutscene) usedCs.add(s.cutscene);
+  }
+  if (usedCs.size > 0 && fs.existsSync(csSrcDir)) {
+    let copiedAnyCs = false;
+    for (const csId of usedCs) {
+      for (const ext of [".jpg", ".png"]) {
+        const srcCs = path.join(csSrcDir, `${csId}${ext}`);
+        if (fs.existsSync(srcCs)) {
+          if (!copiedAnyCs) {
+            fs.mkdirSync(path.join(outAssets, "cutscenes"), { recursive: true });
+            copiedAnyCs = true;
+          }
+          fs.copyFileSync(srcCs, path.join(outAssets, "cutscenes", `${csId}${ext}`));
+          break;
+        }
+      }
+    }
+  }
+
+  // Copy real local PNG signature props referenced by this part when assets/props/ exists (Option C Hybrid)
+  const propSrcDir = path.join(assetsDir, "props");
+  const usedProps = new Set();
+  for (const s of scenes) {
+    if (s && s.prop) usedProps.add(s.prop);
+  }
+  if (usedProps.size > 0 && fs.existsSync(propSrcDir)) {
+    let copiedAnyProp = false;
+    for (const pId of usedProps) {
+      for (const fname of [`prop-${pId}.png`, `${pId}.png`]) {
+        const srcP = path.join(propSrcDir, fname);
+        if (fs.existsSync(srcP)) {
+          if (!copiedAnyProp) {
+            fs.mkdirSync(path.join(outAssets, "props"), { recursive: true });
+            copiedAnyProp = true;
+          }
+          fs.copyFileSync(srcP, path.join(outAssets, "props", fname));
+          break;
+        }
+      }
+    }
+  }
+
   // Copy engine + shared assets locally (required for HyperFrames Studio preview realpath check on Windows)
   for (const f of ["engine.js", "backgrounds.js", "fx.css"]) {
     fs.copyFileSync(path.join(engineDir, f), path.join(outDir, f));
@@ -76,6 +147,7 @@ function buildPart(num) {
     oe: Number(s.end),
     cont: Boolean(s.cont),
     bg: s.bg || fallbackBg,
+    cutscene: s.cutscene || undefined,
     char: Array.isArray(s.char) ? s.char : [],
     pose: Array.isArray(s.pose) ? s.pose : [],
     mood: Array.isArray(s.mood) ? s.mood : undefined,

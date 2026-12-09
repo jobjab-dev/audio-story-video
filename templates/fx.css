@@ -114,7 +114,7 @@
 .title-card.theme-T5 small { font-size: 46px; font-weight: 600; color: #9e3c28; margin-top: 12px; }
 
 /* T6: Archival / Historical Chronicle (Sepia Parchment & Charcoal Editorial) */
-.title-card.theme-T6 { left: 240px; right: 240px; padding: 36px 60px 42px; border-radius: 8px;
+.title-card.theme-T6 { left: 240px; right: 240px; padding: 36px 60px 42px;
   background: rgba(244,234,212,0.94); border-top: 5px solid #4a3525; border-bottom: 5px solid #4a3525;
   color: #2b1d14; box-shadow: 0 14px 36px rgba(18,12,8,0.42); font-size: 116px; letter-spacing: 1.5px;
   text-shadow: none; }

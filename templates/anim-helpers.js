@@ -58,8 +58,8 @@
   function idleLife(tl, mountSel, start, end, opts) {
     const o = opts || {};
     const phase = o.phase || 0;
-    const amp = o.amp !== undefined ? o.amp : 0.8;
-    const step = o.step || 2.2;
+    const amp = o.amp !== undefined ? o.amp : 0.72;
+    const step = o.step || 2.5;
     const span = end - start;
     if (span <= 0.4) return;
 
@@ -227,12 +227,12 @@
     const hasHead = hasEl(mountSel, ".part-head");
     const hasHair = hasEl(mountSel, ".part-hair-back");
 
-    const steps = Math.max(2, Math.round(dur / (o.stepDur || 0.52)));
+    const steps = Math.max(2, Math.round(dur / (o.stepDur || 0.56)));
     const travelDur = Math.max(0.2, dur - 0.16);
     const stepDur = travelDur / steps;
     const legAmp = o.legAmp !== undefined ? o.legAmp : 12;
     const armAmp = o.armAmp !== undefined ? o.armAmp : 13;
-    const bounce = o.bounce !== undefined ? o.bounce : 4;
+    const bounce = o.bounce !== undefined ? o.bounce : 2.2;
     const lean = o.waddle ? 3.5 : 1.5;
 
     if (o.fadeIn) {
@@ -453,12 +453,12 @@
       if (hasForearmL) tl.to(forearmLSel, { rotation: -6, duration: 0.4, ease: "power2.out", overwrite: "auto" }, at + 0.36);
       if (hasForearmR) tl.to(forearmRSel, { rotation: 6, duration: 0.4, ease: "power2.out", overwrite: "auto" }, at + 0.36);
     } else if (type === "laugh-bounce") {
-      tl.to(rigSel, { y: -4, svgOrigin: "160 455", duration: 0.22, ease: "sine.out", overwrite: "auto" }, at);
+      tl.to(rigSel, { y: -1.5, svgOrigin: "160 455", duration: 0.22, ease: "sine.out", overwrite: "auto" }, at);
       if (hasHead) tl.to(headSel, { rotation: -5, svgOrigin: "160 185", duration: 0.22, ease: "sine.out", overwrite: "auto" }, at);
       if (hasForearmL) tl.to(forearmLSel, { rotation: -16, svgOrigin: "104 256", duration: 0.22, ease: "sine.out", overwrite: "auto" }, at);
       if (hasForearmR) tl.to(forearmRSel, { rotation: 16, svgOrigin: "216 256", duration: 0.22, ease: "sine.out", overwrite: "auto" }, at);
       tl.to(rigSel, { y: 0, duration: 0.22, ease: "sine.in", overwrite: "auto" }, at + 0.22);
-      tl.to(rigSel, { y: -3, duration: 0.22, ease: "sine.out", overwrite: "auto" }, at + 0.44);
+      tl.to(rigSel, { y: -1, duration: 0.22, ease: "sine.out", overwrite: "auto" }, at + 0.44);
       tl.to(rigSel, { y: 0, duration: 0.25, ease: "sine.out", overwrite: "auto" }, at + 0.66);
       if (hasHead) tl.to(headSel, { rotation: 0, duration: 0.3, ease: "power2.out", overwrite: "auto" }, at + 0.66);
       if (hasForearmL) tl.to(forearmLSel, { rotation: 0, duration: 0.3, ease: "power2.out", overwrite: "auto" }, at + 0.66);
@@ -477,7 +477,7 @@
       if (hasHead) tl.to(headSel, { rotation: -8, svgOrigin: "160 185", duration: 0.35, ease: "power2.out", overwrite: "auto" }, at);
       tl.to(rigSel, { x: 26, rotation: 3, duration: 0.45, ease: "power2.out", overwrite: "auto" }, at + 0.38);
     } else if (type === "celebrate") {
-      tl.to(rigSel, { y: -4, svgOrigin: "160 455", duration: 0.3, ease: "sine.out", overwrite: "auto" }, at);
+      tl.to(rigSel, { y: -1.5, svgOrigin: "160 455", duration: 0.3, ease: "sine.out", overwrite: "auto" }, at);
       if (hasArmL) tl.to(armLSel, { rotation: 22, svgOrigin: "118 220", duration: 0.35, ease: "power2.out", overwrite: "auto" }, at);
       if (hasArmR) tl.to(armRSel, { rotation: -22, svgOrigin: "202 220", duration: 0.35, ease: "power2.out", overwrite: "auto" }, at);
       if (hasForearmL) tl.to(forearmLSel, { rotation: -20, svgOrigin: "104 256", duration: 0.35, ease: "power2.out", overwrite: "auto" }, at);

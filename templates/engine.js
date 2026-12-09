@@ -421,7 +421,7 @@
     const A = s.start, B = s.end;
     const C = Math.min(PART.dur, (i < S.length - 1 && !nextHardCut) ? B + XF : B);
 
-    const L = (BG && BG.build) ? BG.build(bg, rand, s.id + "_") : { far: "", mid: "", near: "" };
+    const L = (BG && BG.build) ? BG.build(bg, rand, s.id + "_", s.cutscene) : { far: "", mid: "", near: "" };
     const crowdSvg = s.crowd && BG && BG.crowd ? BG.crowd(s.crowd) : "";
     const propSvg = s.prop && BG && BG.prop ? BG.prop(s.prop) : "";
 
@@ -431,7 +431,7 @@
     const isFixedAltar = Boolean(s.prop && FIXED_ALTARS.indexOf(s.prop) > -1);
     const isPortableProp = Boolean(s.prop && PORTABLE_PROPS.indexOf(s.prop) > -1);
     const isSingleWithProp = n === 1 && (isPortableProp || isFixedAltar);
-    const shot = pick(ENUMS.shot, s.shot || "wide", "wide", "shot");
+    const shot = s.cutscene ? "wide" : pick(ENUMS.shot, s.shot || "wide", "wide", "shot");
     const bgZoom = shot === "closeup" ? 1.22 : shot === "medium" ? 1.12 : 1.0;
 
     const layout = (function () {
