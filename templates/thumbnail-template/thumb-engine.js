@@ -340,6 +340,42 @@
     return Math.max(minW, Math.min(maxW, est));
   }
 
+  // Deterministic SVG auto-fit so gigantic 110-145px Thai billboard hooks never clip off-canvas
+  function autoFitSvgText(svgRoot, selector, maxWidth, minSize) {
+    const el = svgRoot && svgRoot.querySelector(selector);
+    if (!el || typeof el.getComputedTextLength !== "function") return;
+    let sz = parseFloat(el.getAttribute("font-size")) || 110;
+    const floor = minSize || 58;
+    let guard = 0;
+    while (el.getComputedTextLength() > maxWidth && sz > floor && guard < 40) {
+      sz = Math.max(floor, Math.floor(sz * 0.94));
+      el.setAttribute("font-size", String(sz));
+      guard++;
+    }
+    const pillRect = el.parentElement && el.parentElement.querySelector("rect.thumb-pill-bg");
+    const pillOuter = el.parentElement && el.parentElement.querySelector("rect.thumb-pill-outer");
+    if (pillRect) {
+      const w = Math.min(maxWidth + 84, Math.max(380, Math.round(el.getComputedTextLength() + 88)));
+      const align = pillRect.getAttribute("data-align") || "center";
+      if (align === "center") {
+        pillRect.setAttribute("x", String(-w / 2));
+        pillRect.setAttribute("width", String(w));
+        if (pillOuter) {
+          pillOuter.setAttribute("x", String(-w / 2 - 5));
+          pillOuter.setAttribute("width", String(w + 10));
+        }
+      } else {
+        pillRect.setAttribute("x", "0");
+        pillRect.setAttribute("width", String(w));
+        if (pillOuter) {
+          pillOuter.setAttribute("x", "-5");
+          pillOuter.setAttribute("width", String(w + 10));
+        }
+        el.setAttribute("x", String(w / 2));
+      }
+    }
+  }
+
   // LAYOUT 1: "versus-split" — High-contrast diagonal split + 2 large close-up faces (~60-65% viewport height)
   function renderVersusSplit() {
     // Base procedural/image BG softly behind split panes
@@ -376,11 +412,11 @@
       `</svg>`;
     stage.appendChild(accentSvg);
 
-    // Large expressive close-up hero (left) & foil (right)
-    const leftActor = createThumbActor(DATA.leftChar, { x: 295, y: 315, scale: 2.85, flip: false });
+    // Large expressive close-up hero (left) & foil (right) — 65-75% frame height
+    const leftActor = createThumbActor(DATA.leftChar, { x: 285, y: 300, scale: 3.15, flip: false });
     if (leftActor) leftPane.appendChild(leftActor);
 
-    const rightActor = createThumbActor(DATA.rightChar, { x: 985, y: 315, scale: 2.85, flip: true });
+    const rightActor = createThumbActor(DATA.rightChar, { x: 995, y: 300, scale: 3.15, flip: true });
     if (rightActor) rightPane.appendChild(rightActor);
 
     // Diagonal lightning divider slash
@@ -404,31 +440,31 @@
     scrim.style.background = "linear-gradient(180deg, rgba(0,0,0,0.08) 0%, rgba(0,0,0,0) 45%, rgba(10,5,4,0.86) 100%)";
     stage.appendChild(scrim);
 
-    // Crisp SVG Typography (paint-order="stroke fill", zero colored neon glow)
+    // Gigantic Billboard SVG Typography (110-145px mobile-first CTR scale, paint-order="stroke fill")
     const line1 = DATA.hookLine1 || "";
     const line2 = DATA.hookLine2 || "";
-    const s1 = DATA.hookLine1Size || 88;
-    const s2 = DATA.hookLine2Size || 66;
-    const pillW = estimatePillWidth(line2, s2, 420, 1080);
+    const s1 = DATA.hookLine1Size || 118;
+    const s2 = DATA.hookLine2Size || 84;
+    const pillW = estimatePillWidth(line2, s2, 420, 960);
 
     let textMarkup = "";
     if (DATA.badge) {
       textMarkup +=
         `<g transform="translate(640, 88) rotate(-3)">` +
-        `<polygon points="${buildBurstPolygon(0, 0, 72, 52, 10)}" fill="${pal.pillBg}" stroke="${pal.accent}" stroke-width="5" />` +
-        `<text x="0" y="16" text-anchor="middle" font-family="NotoSerifThai, sans-serif" font-size="44" font-weight="900" fill="#FFFDF5" stroke="${pal.stroke}" stroke-width="9" stroke-linejoin="round" paint-order="stroke fill">${esc(DATA.badge)}</text>` +
+        `<polygon points="${buildBurstPolygon(0, 0, 76, 54, 10)}" fill="${pal.pillBg}" stroke="${pal.accent}" stroke-width="5" />` +
+        `<text x="0" y="17" text-anchor="middle" font-family="NotoSerifThai, sans-serif" font-size="48" font-weight="900" fill="#FFFDF5" stroke="${pal.stroke}" stroke-width="10" stroke-linejoin="round" paint-order="stroke fill">${esc(DATA.badge)}</text>` +
         `</g>`;
     }
     if (line1) {
       textMarkup +=
-        `<text x="640" y="556" text-anchor="middle" font-family="NotoSerifThai, sans-serif" font-size="${s1}" font-weight="900" fill="${pal.text1}" stroke="${pal.stroke}" stroke-width="18" stroke-linejoin="round" paint-order="stroke fill">${esc(line1)}</text>`;
+        `<text class="thumb-line1" x="640" y="536" text-anchor="middle" font-family="NotoSerifThai, sans-serif" font-size="${s1}" font-weight="900" fill="${pal.text1}" stroke="${pal.stroke}" stroke-width="24" stroke-linejoin="round" paint-order="stroke fill">${esc(line1)}</text>`;
     }
     if (line2) {
       textMarkup +=
-        `<g transform="translate(640, 640) rotate(-1)">` +
-        `<rect x="${-pillW / 2}" y="-44" width="${pillW}" height="82" rx="16" fill="${pal.pillBg}" stroke="${pal.accent}" stroke-width="5" />` +
-        `<rect x="${-pillW / 2 - 5}" y="-49" width="${pillW + 10}" height="92" rx="20" fill="none" stroke="${pal.stroke}" stroke-width="6" />` +
-        `<text x="0" y="20" text-anchor="middle" font-family="NotoSerifThai, sans-serif" font-size="${s2}" font-weight="900" fill="${pal.text2}" stroke="${pal.stroke}" stroke-width="14" stroke-linejoin="round" paint-order="stroke fill">${esc(line2)}</text>` +
+        `<g transform="translate(640, 636) rotate(-1)">` +
+        `<rect class="thumb-pill-bg" data-align="center" x="${-pillW / 2}" y="-54" width="${pillW}" height="102" rx="18" fill="${pal.pillBg}" stroke="${pal.accent}" stroke-width="6" />` +
+        `<rect class="thumb-pill-outer" x="${-pillW / 2 - 5}" y="-59" width="${pillW + 10}" height="112" rx="22" fill="none" stroke="${pal.stroke}" stroke-width="7" />` +
+        `<text class="thumb-line2" x="0" y="26" text-anchor="middle" font-family="NotoSerifThai, sans-serif" font-size="${s2}" font-weight="900" fill="${pal.text2}" stroke="${pal.stroke}" stroke-width="18" stroke-linejoin="round" paint-order="stroke fill">${esc(line2)}</text>` +
         `</g>`;
     }
 
@@ -436,6 +472,9 @@
     textLayer.className = "thumb-layer";
     textLayer.innerHTML = `<svg class="thumb-text-svg" viewBox="0 0 1280 720" xmlns="${SVG_NS}">${textMarkup}</svg>`;
     stage.appendChild(textLayer);
+    const svgEl = textLayer.querySelector("svg");
+    autoFitSvgText(svgEl, ".thumb-line1", 1160, 72);
+    autoFitSvgText(svgEl, ".thumb-line2", 900, 58);
   }
 
   // LAYOUT 2: "hero-closeup" — Asymmetric cinematic BG + rim-lit large hero on right + bold 2-line hook on left
@@ -455,13 +494,13 @@
       `<stop offset="100%" stop-color="#0a0605" stop-opacity="0.14"/>` +
       `</linearGradient>` +
       `<radialGradient id="hcRimGlow" cx="50%" cy="50%" r="50%">` +
-      `<stop offset="0%" stop-color="${pal.rim}" stop-opacity="0.62"/>` +
-      `<stop offset="55%" stop-color="${pal.rim}" stop-opacity="0.18"/>` +
+      `<stop offset="0%" stop-color="${pal.rim}" stop-opacity="0.72"/>` +
+      `<stop offset="55%" stop-color="${pal.rim}" stop-opacity="0.22"/>` +
       `<stop offset="100%" stop-color="${pal.rim}" stop-opacity="0"/>` +
       `</radialGradient>` +
       `</defs>` +
       `<rect x="0" y="0" width="1280" height="720" fill="url(#hcLeftScrim)" />` +
-      `<circle cx="930" cy="335" r="340" fill="url(#hcRimGlow)" />` +
+      `<circle cx="940" cy="325" r="355" fill="url(#hcRimGlow)" />` +
       `</svg>`;
     stage.appendChild(atmLayer);
 
@@ -469,9 +508,9 @@
     const propLayer = createCenterPropLayer(730, 410, DATA.centerPropScale || 0.85);
     if (propLayer) stage.appendChild(propLayer);
 
-    // Large expressive close-up hero on right (~60-65% viewport height face)
+    // Large expressive close-up hero on right (~68-78% viewport height face)
     const heroCfg = DATA.heroChar || DATA.rightChar || DATA.leftChar;
-    const heroActor = createThumbActor(heroCfg, { x: 935, y: 325, scale: 3.0, flip: true });
+    const heroActor = createThumbActor(heroCfg, { x: 940, y: 315, scale: 3.35, flip: true });
     if (heroActor) stage.appendChild(heroActor);
 
     // Subtle edge vignette
@@ -480,32 +519,32 @@
     vig.style.background = "radial-gradient(ellipse at 58% 48%, rgba(0,0,0,0) 48%, rgba(0,0,0,0.72) 100%)";
     stage.appendChild(vig);
 
-    // Bold 2-line Thai hook on left
+    // Gigantic Billboard 2-line Thai hook on left (100% clear of bottom-right YouTube timestamp badge)
     const line1 = DATA.hookLine1 || "";
     const line2 = DATA.hookLine2 || "";
-    const s1 = DATA.hookLine1Size || 94;
-    const s2 = DATA.hookLine2Size || 70;
-    const pillW = estimatePillWidth(line2, s2, 340, 640);
+    const s1 = DATA.hookLine1Size || 126;
+    const s2 = DATA.hookLine2Size || 86;
+    const pillW = estimatePillWidth(line2, s2, 380, 680);
 
     let textMarkup = "";
     if (DATA.badge) {
       const bw = estimatePillWidth(DATA.badge, 36, 170, 420);
       textMarkup +=
-        `<g transform="translate(72, 130)">` +
+        `<g transform="translate(64, 128)">` +
         `<rect x="0" y="-32" width="${bw}" height="56" rx="28" fill="${pal.accent}" stroke="${pal.stroke}" stroke-width="5" />` +
         `<text x="${bw / 2}" y="9" text-anchor="middle" font-family="NotoSerifThai, sans-serif" font-size="34" font-weight="900" fill="${pal.stroke}">${esc(DATA.badge)}</text>` +
         `</g>`;
     }
     if (line1) {
       textMarkup +=
-        `<text x="72" y="305" text-anchor="start" font-family="NotoSerifThai, sans-serif" font-size="${s1}" font-weight="900" fill="${pal.text1}" stroke="${pal.stroke}" stroke-width="18" stroke-linejoin="round" paint-order="stroke fill">${esc(line1)}</text>`;
+        `<text class="thumb-line1" x="64" y="318" text-anchor="start" font-family="NotoSerifThai, sans-serif" font-size="${s1}" font-weight="900" fill="${pal.text1}" stroke="${pal.stroke}" stroke-width="24" stroke-linejoin="round" paint-order="stroke fill">${esc(line1)}</text>`;
     }
     if (line2) {
       textMarkup +=
-        `<g transform="translate(72, 425) rotate(-1.2)">` +
-        `<rect x="0" y="-50" width="${pillW}" height="96" rx="18" fill="${pal.pillBg}" stroke="${pal.accent}" stroke-width="5" />` +
-        `<rect x="-5" y="-55" width="${pillW + 10}" height="106" rx="22" fill="none" stroke="${pal.stroke}" stroke-width="6" />` +
-        `<text x="${pillW / 2}" y="22" text-anchor="middle" font-family="NotoSerifThai, sans-serif" font-size="${s2}" font-weight="900" fill="${pal.text2}" stroke="${pal.stroke}" stroke-width="14" stroke-linejoin="round" paint-order="stroke fill">${esc(line2)}</text>` +
+        `<g transform="translate(64, 466) rotate(-1.2)">` +
+        `<rect class="thumb-pill-bg" data-align="left" x="0" y="-56" width="${pillW}" height="106" rx="20" fill="${pal.pillBg}" stroke="${pal.accent}" stroke-width="6" />` +
+        `<rect class="thumb-pill-outer" x="-5" y="-61" width="${pillW + 10}" height="116" rx="24" fill="none" stroke="${pal.stroke}" stroke-width="7" />` +
+        `<text class="thumb-line2" x="${pillW / 2}" y="26" text-anchor="middle" font-family="NotoSerifThai, sans-serif" font-size="${s2}" font-weight="900" fill="${pal.text2}" stroke="${pal.stroke}" stroke-width="18" stroke-linejoin="round" paint-order="stroke fill">${esc(line2)}</text>` +
         `</g>`;
     }
 
@@ -513,6 +552,9 @@
     textLayer.className = "thumb-layer";
     textLayer.innerHTML = `<svg class="thumb-text-svg" viewBox="0 0 1280 720" xmlns="${SVG_NS}">${textMarkup}</svg>`;
     stage.appendChild(textLayer);
+    const svgEl = textLayer.querySelector("svg");
+    autoFitSvgText(svgEl, ".thumb-line1", 680, 74);
+    autoFitSvgText(svgEl, ".thumb-line2", 620, 58);
   }
 
   // LAYOUT 3: "mystery-reveal" — Glowing centerpiece prop/creature + volumetric rays + hero/silhouette + top/bottom framing
@@ -538,11 +580,11 @@
       `</svg>`;
     stage.appendChild(raysLayer);
 
-    // Flanking hero / silhouette characters
-    const leftActor = createThumbActor(DATA.leftChar, { x: 230, y: 365, scale: 2.55, flip: false });
+    // Flanking hero / silhouette characters (enlarged for zero dead space)
+    const leftActor = createThumbActor(DATA.leftChar, { x: 220, y: 350, scale: 2.85, flip: false });
     if (leftActor) stage.appendChild(leftActor);
 
-    const rightActor = createThumbActor(DATA.rightChar, { x: 1050, y: 365, scale: 2.55, flip: true });
+    const rightActor = createThumbActor(DATA.rightChar, { x: 1060, y: 350, scale: 2.85, flip: true });
     if (rightActor) stage.appendChild(rightActor);
 
     // Glowing centerpiece prop/creature
@@ -553,27 +595,27 @@
     const scrim = document.createElement("div");
     scrim.className = "thumb-layer";
     scrim.style.background =
-      "linear-gradient(180deg, rgba(8,5,5,0.82) 0%, rgba(8,5,5,0) 28%, rgba(8,5,5,0) 70%, rgba(8,5,5,0.88) 100%)";
+      "linear-gradient(180deg, rgba(8,5,5,0.82) 0%, rgba(8,5,5,0) 28%, rgba(8,5,5,0) 68%, rgba(8,5,5,0.88) 100%)";
     stage.appendChild(scrim);
 
-    // Bold top & bottom Thai typography
+    // Gigantic Billboard top & bottom Thai typography
     const line1 = DATA.hookLine1 || "";
     const line2 = DATA.hookLine2 || "";
-    const s1 = DATA.hookLine1Size || 86;
-    const s2 = DATA.hookLine2Size || 66;
-    const pillW = estimatePillWidth(line2, s2, 420, 1080);
+    const s1 = DATA.hookLine1Size || 116;
+    const s2 = DATA.hookLine2Size || 84;
+    const pillW = estimatePillWidth(line2, s2, 420, 960);
 
     let textMarkup = "";
     if (line1) {
       textMarkup +=
-        `<text x="640" y="114" text-anchor="middle" font-family="NotoSerifThai, sans-serif" font-size="${s1}" font-weight="900" fill="${pal.text1}" stroke="${pal.stroke}" stroke-width="18" stroke-linejoin="round" paint-order="stroke fill">${esc(line1)}</text>`;
+        `<text class="thumb-line1" x="640" y="128" text-anchor="middle" font-family="NotoSerifThai, sans-serif" font-size="${s1}" font-weight="900" fill="${pal.text1}" stroke="${pal.stroke}" stroke-width="24" stroke-linejoin="round" paint-order="stroke fill">${esc(line1)}</text>`;
     }
     if (line2) {
       textMarkup +=
-        `<g transform="translate(640, 634) rotate(-0.8)">` +
-        `<rect x="${-pillW / 2}" y="-44" width="${pillW}" height="82" rx="16" fill="${pal.pillBg}" stroke="${pal.accent}" stroke-width="5" />` +
-        `<rect x="${-pillW / 2 - 5}" y="-49" width="${pillW + 10}" height="92" rx="20" fill="none" stroke="${pal.stroke}" stroke-width="6" />` +
-        `<text x="0" y="20" text-anchor="middle" font-family="NotoSerifThai, sans-serif" font-size="${s2}" font-weight="900" fill="${pal.text2}" stroke="${pal.stroke}" stroke-width="14" stroke-linejoin="round" paint-order="stroke fill">${esc(line2)}</text>` +
+        `<g transform="translate(640, 632) rotate(-0.8)">` +
+        `<rect class="thumb-pill-bg" data-align="center" x="${-pillW / 2}" y="-54" width="${pillW}" height="102" rx="18" fill="${pal.pillBg}" stroke="${pal.accent}" stroke-width="6" />` +
+        `<rect class="thumb-pill-outer" x="${-pillW / 2 - 5}" y="-59" width="${pillW + 10}" height="112" rx="22" fill="none" stroke="${pal.stroke}" stroke-width="7" />` +
+        `<text class="thumb-line2" x="0" y="26" text-anchor="middle" font-family="NotoSerifThai, sans-serif" font-size="${s2}" font-weight="900" fill="${pal.text2}" stroke="${pal.stroke}" stroke-width="18" stroke-linejoin="round" paint-order="stroke fill">${esc(line2)}</text>` +
         `</g>`;
     }
 
@@ -581,6 +623,9 @@
     textLayer.className = "thumb-layer";
     textLayer.innerHTML = `<svg class="thumb-text-svg" viewBox="0 0 1280 720" xmlns="${SVG_NS}">${textMarkup}</svg>`;
     stage.appendChild(textLayer);
+    const svgEl = textLayer.querySelector("svg");
+    autoFitSvgText(svgEl, ".thumb-line1", 1160, 72);
+    autoFitSvgText(svgEl, ".thumb-line2", 900, 58);
   }
 
   const layout = DATA.layout || "versus-split";

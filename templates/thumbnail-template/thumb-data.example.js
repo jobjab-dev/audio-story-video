@@ -16,12 +16,13 @@ window.THUMB_DATA = {
   // Optional hybrid AI-painted background (local file path — zero CDN URLs!):
   // bgImage: "./assets/bg-thumb.png",
 
-  // Punchy curiosity/conflict Hook Phrase (do NOT just repeat the plain story title!)
-  hookLine1: "ความลับที่ถูกซ่อนไว้!",
-  hookLine2: "จุดจบที่ไม่มีใครคาดคิด",
+  // GIGANTIC 2-4 word shock/curiosity Hook Phrase (<= 12-16 Thai chars/line — NEVER repeat plain story title
+  // and NEVER add tiny metadata pills like "93 นาที เต็มเรื่อง"; keep bottom-right x>1060, y>610 clear of YouTube duration badge!)
+  hookLine1: "เผาหัวใจทิ้ง!",
+  hookLine2: "หลอกโดดกองไฟ!",
   badge: "VS",
 
-  // Large expressive close-up characters (~60-65% viewport height faces)
+  // Large expressive close-up characters (~65-80% viewport height faces, zero dead dark space)
   leftChar: {
     id: "char-hero",
     mood: "angry",
