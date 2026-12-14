@@ -9,7 +9,7 @@ description: Use when creating a multi-part animated HyperFrames story video fro
 
 Turn any long narrated audio file (1–4+ hours) into a studio-grade animated **HyperFrames** video series by separating the **Brain** (Antigravity writing compact JSON & Flow queues), the **Hands** (0-Token Playwright CDP Google Flow batch runner), and the **Renderer** (reusable HD-2D v3 / Pure SVG engine + offline FFmpeg cutscene splicer & `-14 LUFS` audio master).
 
-> **Progressive Disclosure:** For **Option B v3 (Flagship HD-2D Multi-Pose + Google Flow)**, load [`references/flow-hd2d-v3.md`](references/flow-hd2d-v3.md) at **Step 2** and **Step 4**. For science/STEM topics, load [`references/science-storytelling.md`](references/science-storytelling.md) before scripting.
+> **Progressive Disclosure:** For **Option B v3 (Flagship HD-2D Multi-Pose + Google Flow)**, load [`references/flow-hd2d-v3.md`](references/flow-hd2d-v3.md) at **Step 2** and **Step 4**. For Thai TTS pronunciation locking during **Step 0.5 / Step 7**, load [`references/thai-tts-pronunciation.md`](references/thai-tts-pronunciation.md). For science/STEM topics, load [`references/science-storytelling.md`](references/science-storytelling.md) before scripting.
 
 ---
 
@@ -60,6 +60,7 @@ Before creating any art, rigs, or queues, confirm:
 1. **Canonical Source Audit:** List every canonical act, character, turning point, and dark/crucial beat first.
 2. **Micro-Hook Check:** Verify opening paragraph is `<= 160` non-whitespace Thai chars (`80–150` target) naming the story clearly.
 3. **Act-by-Act Append Writing:** Write modular 4,500–6,000 char acts appended cleanly to `script/<story>_script.txt` (zero markdown headers/stage directions). Target `~775` non-whitespace Thai chars/min (`1h ≈ 46.5k`, `2h ≈ 93k`, `3h ≈ 140k`, `4h ≈ 186k`). Verify total char count programmatically before handoff.
+4. **Thai TTS Pronunciation Lock (`pronunciation.json` + `scripts/prepare-tts-script.mjs`):** Before generating AI voiceover, create `stories/<slug>/pronunciation.json` mapping every tricky proper noun, Pali/Sanskrit word, archaic vowel (`ฤ/ฤๅ`), abbreviation, or foreign name to unambiguous phonetic Thai (e.g. `"จันทโครพ": "จันทะโครบ"`, `"พระฤๅษี": "พระรือสี"`, `"พราหมณ์": "พราม"`). Run `node scripts\prepare-tts-script.mjs --in script/<story>_script.txt --dict pronunciation.json --out script/<story>_tts.txt --audit` and feed **ONLY `*_tts.txt`** to TTS (keep canonical Thai spelling in `YOUTUBE_METADATA.md`, Title Cards, and Thumbnails). Load `references/thai-tts-pronunciation.md`.
 
 ---
 
@@ -139,7 +140,7 @@ powershell -ExecutionPolicy Bypass -File scripts\render-all.ps1 -StartPart 1 -En
 2. **High-CTR Thumbnail (`1280×720` via `templates/thumbnail-template/`):** Gigantic `110–145px` 2–4 word Thai curiosity hook (`<= 12–16` chars/line, zero metadata pills), `65–80%` close-up emotional framing, clear bottom-right timestamp zone (`x > 1060, y > 610`), visually verified once via `read_file`.
 3. **Native `9:16` Shorts (`1080×1920 @ 60fps` — Cliffhanger-Teaser Funnel, NEVER Chop Long Audio):**
    - **No Long-Audio Splicing:** **NEVER** cut/stitch Short voiceovers out of `audio/chunks/part01..partNN.m4a` unless the user explicitly asks to clip a raw excerpt. Accept ONLY:
-     1. **Dedicated `cliffhanger-teaser` Short Script First (Default):** Write a tight, punchy **45–90s** spoken script (`script/<slug>_short01_script.txt`, `~550–1,100` Thai chars, zero stage directions): `0–3s` instant high-stakes hook ➔ 2–3 escalating peak beats ➔ **Hard Cliffhanger before the resolution (NEVER spoil the ending!)** to pull viewers into the full `16:9` video. **STOP and hand the script to the user** to voice with their approved narrator (`audio/chunks/short01.m4a`, zero `edge-tts`).
+     1. **Dedicated `cliffhanger-teaser` Short Script First (Default):** Write a tight, punchy **45–90s** spoken script (`script/<slug>_short01_script.txt`, `~550–1,100` Thai chars, zero stage directions): `0–3s` instant high-stakes hook ➔ 2–3 escalating peak beats ➔ **Hard Cliffhanger before the resolution (NEVER spoil the ending!)** to pull viewers into the full `16:9` video. Run `scripts/prepare-tts-script.mjs` with `pronunciation.json` to produce `script/<slug>_short01_tts.txt`, then **STOP and hand the script to the user** to voice with their approved narrator (`audio/chunks/short01.m4a`, zero `edge-tts`).
      2. **User-Supplied Short Audio / External Short:** Use a pre-made Short voiceover or clip supplied by the user.
    - **Visual Production:** Once approved Short audio is supplied, transcribe once ➔ generate bespoke native `9:16` anime keyframes (0 credits, locked to `character-bible.json` & `characters/` masters — zero lazy 16:9 crop) ➔ run Veo 3.1 Lite `image_to_video` (`9:16`, quote credits first; `all-i2v` default for Shorts or `hybrid-i2v` if requested) ➔ render via `pack-colab.mjs` Cell 4 (Shot-1 vertical Hook Banner fading at `3.6–4.2s`, subtitles OFF by default, 0.000s audio drift). Optional still-illustrated or SVG Shorts only if explicitly requested.
 4. **`YOUTUBE_METADATA.md`:**
