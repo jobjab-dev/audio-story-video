@@ -19,6 +19,52 @@
 
 > **Style-First Hard Rule:** Before authoring `flow-queue.json` or running `flow-runner.mjs`, **always ask the user and lock the exact visual art style** (e.g., All-Ages 2D Comic Anime, Warm Gouache Storybook, Dark Ink Noir) so Phase 1 never wastes credits on an unwanted style.
 
+### 2.0 Full-Story Character Lifecycle Audit & Cross-Project Unique Registry (`character-bible.json` + `characters/`)
+
+**NEVER design characters from `part01.txt` alone!** Long stories span years or decades (`child` -> `novice`/`teen` -> `adult` -> `elder`, or magical disguises). Before generating ANY Phase 1 master or ANY scene:
+
+1. **Full-Story Audit First:** Read **ALL** transcripts (`transcripts/parts_compact/part01.txt` .. `partNN.txt`, or the complete script) end-to-end to list every recurring character and every age/form transition.
+2. **Globally Unique Cross-Project Filenames (`<= 22`-char stem):**
+   - Because `--project-per-part` opens a fresh Flow project per Part, save every approved turnaround master in **`stories/<slug>/characters/<storyCode>_<char>_<stage>.png`** (e.g., `sri_hero_child.png`, `sri_hero_novice.png`, `sri_hero_adult.png`, `sri_king_jetsada.png`).
+   - Keep every filename stem **`<= 22` characters** and ensure **no two characters share the same first 16 characters** (prevents Flow's asset-picker `...` ellipsis truncation collisions and allows optional pinning under the exact unique name in Flow's `ตัวละคร` / Characters library across projects).
+3. **Age-Up Generation Law (Prevent Frozen-Child Bug):**
+   - **NEVER attach a `child` turnaround sheet as the sole direct image reference when generating a `teen`, `adult`, or `elder` master** — Google Flow will freeze the character at child body proportions and child hairstyles (e.g. topknot `จุก`).
+   - Instead, generate each older age stage cleanly with explicit **adult/elder anatomy** (`tall 7-head adult proportions, broad shoulders, mature angular jawline, adult hairstyle`) plus explicit **forbidden child traits** (`NO child topknot, NO child anklet, NO toddler proportions`), matching only the story's **art style** and facial heritage notes.
+   - Inspect **ALL age stages side-by-side** in `qa_phase1_masters.html` at the Human Character Approval Gate before generating any Part 01..NN scene.
+4. **Declare `stories/<slug>/character-bible.json`** (automatically enforced by `qa-series.mjs --check-flow` — wrong age-stage references in any Part fail QA immediately before Flow runs!):
+
+```json
+{
+  "storyCode": "sri",
+  "characters": [
+    {
+      "id": "sri_hero_child",
+      "baseCharacter": "srithanonchai",
+      "ageStage": "child",
+      "file": "characters/sri_hero_child.png",
+      "activeParts": [1, 2],
+      "anatomyGuard": "7-9yo boy, short 5-head body, topknot bun (จุก), gold anklet"
+    },
+    {
+      "id": "sri_hero_novice",
+      "baseCharacter": "srithanonchai",
+      "ageStage": "novice",
+      "file": "characters/sri_hero_novice.png",
+      "activeParts": [2],
+      "anatomyGuard": "10-13yo Buddhist novice, shaved head, saffron robes"
+    },
+    {
+      "id": "sri_hero_adult",
+      "baseCharacter": "srithanonchai",
+      "ageStage": "adult",
+      "file": "characters/sri_hero_adult.png",
+      "activeParts": [2, 3, 4, 5, 6, 7, 8, 9],
+      "anatomyGuard": "18-25yo young man, tall 7-head adult proportions, mature jawline, Ayutthaya Mahatthai haircut, NO child topknot, NO child anklet"
+    }
+  ]
+}
+```
+
 To guarantee **100% character face and costume consistency** across a 1–4 hour story, always run generation in 3 phases with a mandatory human gate after Phase 1:
 
 1. **Phase 1 (`master_char`):**
@@ -271,5 +317,19 @@ Apply these million-subscriber editing rules when authoring `data/partXX.json`:
 - **Overlay Splicing (NEVER `xfade` trimming):** Composites each cutscene onto the base timeline via `overlay=eof_action=pass:enable='between(t,start,end)'` with `format=yuva420p` + `fade=t=in/out:alpha=1:d=0.25` for `crossfade` (or clean `hard_cut`), keeping `-map 0:a? -c:a copy` so total duration matches narration **100% frame-for-frame**.
 
 ### 1-Pass Colab GPU Cinema Renderer (`scripts/pack-colab.mjs` -> `render_colab.ipynb`)
-- For Full-Frame Anime Cinema parts (`all scenes have cast: []`) — in **both `hybrid-i2v` and `all-i2v` modes**, including **native `9:16` (`1080×1920 @ 60fps`) 1–3 Minute Story-Summary All-I2V Shorts (`data/shortXX.json` with `width: 1080, height: 1920`)** — package the project via `node scripts\pack-colab.mjs --project <dir>` and run `render_colab.ipynb` on Google Colab GPU (free T4 or L4).
+- For Full-Frame Anime Cinema parts (`all scenes have cast: []`) — in **both `hybrid-i2v` and `all-i2v` modes**, including **native `9:16` (`1080×1920 @ 60fps`) Cliffhanger-Teaser Shorts (`data/shortXX.json` with `width: 1080, height: 1920`)** — package the project via `node scripts\pack-colab.mjs --project <dir>` and run `render_colab.ipynb` on Google Colab GPU (free T4 or L4).
 - Cell 3 (16:9 parts) and Cell 4 (9:16 Shorts) auto-detect `cast: []` + CUDA and render directly in **1 GPU pass** (`PyTorch CUDA F.grid_sample` + **0-Quota 2.5D Depth Parallax via `Depth Anything V2` (`ENABLE_25D_PARALLAX = True`) with 2-step ray-marching depth displacement & subtle Optical Bokeh DOF** + BT.709 GPU `yuv420p` + `h264_nvenc` at `~50–85fps` on free T4), streaming Veo MP4 clips with `[0.75x–1.15x]` speed clamp + 6% Ken-Burns tail, crisp Thai Title Card overlay (fading at `3.8s` on 9:16 Shorts), golden dust motes, crossfades, live progress/ETA, Auto-Resume, and **0.000s audio drift** (falling back automatically to HyperFrames when any scene has 3D `cast.length > 0`).
+
+---
+
+## 7. Native `9:16` Shorts Contract (`cliffhanger-teaser` Full-Video Funnel)
+
+- **No Long-Audio Splicing:** **NEVER** chop or stitch Short voiceover audio out of `audio/chunks/part01..partNN.m4a` (unless the user explicitly requests clipping a raw excerpt).
+- **Only 2 Sanctioned Short Audio Sources:**
+  1. **Dedicated Cliffhanger-Teaser Script First (Default):** Write `script/<slug>_short01_script.txt` (**45–90s**, `~550–1,100` non-whitespace Thai chars, pure spoken prose with zero stage directions) using the 3-beat funnel:
+     - **`0–3s` High-Stakes Paradox Hook:** Open with the story's sharpest conflict/twist on sentence 1.
+     - **2–3 Escalating Peak Beats:** Fast, vivid momentum with zero filler chronology.
+     - **Hard Cliffhanger Cut:** **NEVER spoil the ending!** Stop right at the climax/turning point so viewers tap YouTube's Related Video link to watch the full `16:9` story.
+     - **Handoff Gate:** Deliver the script to the user to voice with their approved narrator (`audio/chunks/short01.m4a`, zero `edge-tts`) before generating Short visuals.
+  2. **User-Supplied Short Audio / External Short:** Accept a pre-made Short voiceover or clip provided by the user directly.
+- **Visuals & Character Lock:** Lock every `9:16` keyframe strictly to the matching age stage in `character-bible.json` & `stories/<slug>/characters/<storyCode>_<char>_<stage>.png` (zero lazy 16:9 crop; quote Veo credits before `9:16` I2V jobs; Shot-1 Hook Banner fades at `3.6–4.2s`, subtitles OFF by default).

@@ -118,7 +118,8 @@ function poseExistsOnDisk(rootDir, charId, poseName) {
   if (fs.existsSync(localPath)) return true;
   const manifestCandidates = [
     path.join(rootDir, "asset-library", "manifest.json"),
-    path.join(path.dirname(rootDir), "asset-library", "manifest.json")
+    path.join(path.dirname(rootDir), "asset-library", "manifest.json"),
+    path.join(path.dirname(path.dirname(rootDir)), "asset-library", "manifest.json")
   ];
   for (const mp of manifestCandidates) {
     if (!fs.existsSync(mp)) continue;
@@ -139,6 +140,37 @@ function poseExistsOnDisk(rootDir, charId, poseName) {
 /**
  * Check 7: Audit flow-queue.json (reject bare Text-to-Video cutscenes & invalid model tiers).
  */
+function parseRefStageInfo(refPath) {
+  const base = path.basename(String(refPath || ""));
+  const stem = base.replace(/\.(png|jpe?g|webp)$/i, "").toLowerCase();
+  const cleanStem = stem.replace(/_master$/i, "");
+  const m = cleanStem.match(/^(.*?)[_-](infant|child|kid|boy|novice|monk|teen|young[_-]?adult|adult|elder|old)$/i);
+  if (!m) return { base, stem, baseChar: cleanStem, stage: null };
+  const rawStage = m[2].toLowerCase().replace("-", "_");
+  const normStage =
+    rawStage === "kid" || rawStage === "boy" || rawStage === "infant"
+      ? "child"
+      : rawStage === "monk"
+        ? "novice"
+        : rawStage === "young_adult"
+          ? "adult"
+          : rawStage === "old"
+            ? "elder"
+            : rawStage;
+  return { base, stem, baseChar: m[1].replace(/[_-]+$/, ""), stage: normStage };
+}
+
+function extractJobPartNumber(job) {
+  const candidates = [job?.part, job?.id, job?.output];
+  for (const c of candidates) {
+    if (typeof c === "number" && Number.isInteger(c) && c > 0) return c;
+    if (typeof c !== "string") continue;
+    const m = c.match(/(?:^|[_/\\-])p(?:art)?0?(\d+)(?:[_/\\.-]|$)/i);
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+
 export function auditFlowQueue(queuePath) {
   const report = makeReport();
   if (!queuePath || !fs.existsSync(queuePath)) {
@@ -156,6 +188,57 @@ export function auditFlowQueue(queuePath) {
     report.errors.push(`[flow] flow-queue.json missing 'jobs' array.`);
     return report;
   }
+
+  const queueDir = path.dirname(path.resolve(queuePath));
+  const biblePath = path.join(queueDir, "character-bible.json");
+  const bibleByBasename = new Map();
+  const allRefStems = new Map(); // stem -> basename
+
+  const registerRefStem = (fileRef) => {
+    const info = parseRefStageInfo(fileRef);
+    if (info.stem && !allRefStems.has(info.stem)) {
+      allRefStems.set(info.stem, info.base);
+    }
+  };
+
+  if (fs.existsSync(biblePath)) {
+    try {
+      const bible = JSON.parse(fs.readFileSync(biblePath, "utf8"));
+      const chars = Array.isArray(bible.characters) ? bible.characters : [];
+      const seenIds = new Set();
+      for (const ch of chars) {
+        if (!ch || typeof ch !== "object") continue;
+        if (ch.id) {
+          if (seenIds.has(ch.id)) {
+            report.errors.push(`[char-bible] Duplicate character id "${ch.id}" in character-bible.json`);
+          }
+          seenIds.add(ch.id);
+        }
+        if (ch.file) {
+          registerRefStem(ch.file);
+          const absFile = path.resolve(queueDir, ch.file);
+          if (!fs.existsSync(absFile)) {
+            report.errors.push(`[char-bible] Missing master character file on disk: ${ch.file}`);
+          }
+          const bn = path.basename(ch.file).toLowerCase();
+          bibleByBasename.set(bn, ch);
+          const stemLen = path.parse(bn).name.length;
+          if (stemLen > 26) {
+            report.warnings.push(
+              `[flow:ref-collision] Character filename stem "${path.parse(bn).name}" is ${stemLen} chars (>26) — keep <=22 chars to prevent Flow picker ellipsis collisions.`
+            );
+          }
+        }
+      }
+      report.info.push(`[char-bible] Loaded ${chars.length} character-stage definition(s) from character-bible.json.`);
+    } catch (err) {
+      report.errors.push(`[char-bible] Invalid JSON in character-bible.json: ${err.message}`);
+    }
+  }
+
+  const ADULT_PROMPT_RE = /\b(?:young man|grown man|adult man|elderly|old man)\b|วัยหนุ่ม|โตเป็นหนุ่ม|วัยชรา/i;
+  const CHILD_PROMPT_RE = /\b(?:little boy|young boy|small child|young child)\b|เด็กชาย|วัยเด็ก/i;
+
   let cutsceneCount = 0;
   for (let i = 0; i < q.jobs.length; i++) {
     const j = q.jobs[i];
@@ -176,7 +259,79 @@ export function auditFlowQueue(queuePath) {
         report.errors.push(`${tag} Invalid video tier "${tier}" (must be "standard" or "hero")`);
       }
     }
+
+    const refs = Array.isArray(j?.references) ? j.references.filter(Boolean) : [];
+    const jobPart = extractJobPartNumber(j);
+    const stagesByBase = new Map();
+    const promptStr = String(j?.prompt || "");
+
+    for (const r of refs) {
+      registerRefStem(r);
+      const info = parseRefStageInfo(r);
+      const bibleEntry = bibleByBasename.get(info.base.toLowerCase());
+      const effBase = (bibleEntry?.baseCharacter || info.baseChar || "").toLowerCase();
+      const effStage = (bibleEntry?.ageStage || info.stage || "").toLowerCase();
+
+      if (effBase && effStage) {
+        if (!stagesByBase.has(effBase)) stagesByBase.set(effBase, new Set());
+        stagesByBase.get(effBase).add(effStage);
+      }
+
+      // Check character-bible activeParts timeline
+      if (
+        bibleEntry &&
+        Array.isArray(bibleEntry.activeParts) &&
+        bibleEntry.activeParts.length > 0 &&
+        jobPart !== null &&
+        !j?.flashback &&
+        !j?.allowOutOfRangeStage &&
+        !bibleEntry.activeParts.includes(jobPart)
+      ) {
+        report.errors.push(
+          `[char-timeline-violation] ${tag} Part ${jobPart} attaches "${info.base}" (stage=${effStage || "?"}, allowed parts=[${bibleEntry.activeParts.join(",")}]).`
+        );
+      }
+
+      // Check prompt-vs-ref age-stage mismatch
+      if (!j?.allowMixedStages && promptStr && effStage) {
+        if (effStage === "child" && ADULT_PROMPT_RE.test(promptStr) && !CHILD_PROMPT_RE.test(promptStr)) {
+          report.errors.push(
+            `[char-stage-mismatch] ${tag} Prompt describes an adult/elder but attaches child ref "${info.base}".`
+          );
+        } else if ((effStage === "adult" || effStage === "elder") && CHILD_PROMPT_RE.test(promptStr) && !ADULT_PROMPT_RE.test(promptStr)) {
+          report.errors.push(
+            `[char-stage-mismatch] ${tag} Prompt describes a child but attaches ${effStage} ref "${info.base}".`
+          );
+        }
+      }
+    }
+
+    if (!j?.allowMixedStages) {
+      for (const [baseChar, stageSet] of stagesByBase.entries()) {
+        if (stageSet.size > 1) {
+          report.errors.push(
+            `[char-stage-conflict] ${tag} Mixes conflicting age stages [${[...stageSet].join(", ")}] for character "${baseChar}" in one job.`
+          );
+        }
+      }
+    }
   }
+
+  // Check 16-char filename prefix collisions across all distinct reference stems
+  const prefixMap = new Map();
+  for (const [stem, base] of allRefStems.entries()) {
+    const p16 = stem.slice(0, 16);
+    if (!prefixMap.has(p16)) prefixMap.set(p16, []);
+    prefixMap.get(p16).push(base);
+  }
+  for (const [p16, files] of prefixMap.entries()) {
+    if (files.length > 1) {
+      report.warnings.push(
+        `[flow:ref-collision] Multiple ref files share identical 16-char prefix "${p16}": [${files.join(", ")}] — rename to short unique <=22-char stems (<storyCode>_<char>_<stage>.png).`
+      );
+    }
+  }
+
   report.info.push(`[flow] Audited ${q.jobs.length} queue job(s) (${cutsceneCount} video cutscene(s)).`);
   return report;
 }
@@ -1277,7 +1432,8 @@ export function auditDiversityGuard(rootDir, historyPath) {
   const candidates = [
     historyPath,
     path.join(root, "channel_style_history.json"),
-    path.join(path.dirname(root), "channel_style_history.json")
+    path.join(path.dirname(root), "channel_style_history.json"),
+    path.join(path.dirname(path.dirname(root)), "channel_style_history.json")
   ].filter(Boolean);
 
   const histFile = candidates.find((p) => fs.existsSync(p));

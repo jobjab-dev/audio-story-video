@@ -1248,18 +1248,40 @@ async function waitForPreviewAndClickAddToPrompt(page, selectors, beforeLoaded) 
   return false;
 }
 
-async function findMatchingAssetItemIndex(page, matchPrefix) {
-  return await page.evaluate((pref) => {
+async function findMatchingAssetItemIndex(page, fullStem) {
+  return await page.evaluate((stem) => {
     const items = [...document.querySelectorAll(".cdk-overlay-container button.asset-item, .cdk-overlay-container .asset-item")];
+    const exactMatches = [];
+    const prefixMatches = [];
     for (let i = 0; i < items.length; i++) {
-      const txt = (items[i].innerText || "").replace(/\s+/g, " ").trim().toLowerCase();
-      if (!txt.includes(pref)) continue;
       const img = items[i].querySelector("img");
       const ready = !img || (img.complete && (img.naturalWidth || 0) >= 16);
-      if (ready) return i;
+      if (!ready) continue;
+      const rawText = (items[i].innerText || "").trim();
+      const firstLine = (rawText.split(/\r?\n/)[0] || rawText).replace(/\s+/g, " ").trim().toLowerCase();
+      const noExt = firstLine.replace(/\.(png|jpe?g|webp|mp4|mov)$/i, "");
+      if (noExt === stem || firstLine === stem || firstLine.startsWith(`${stem}.`)) {
+        exactMatches.push(i);
+        continue;
+      }
+      if (firstLine.endsWith("...") || firstLine.endsWith("…")) {
+        const vis = firstLine.replace(/(\.{3}|…)+$/, "").trim();
+        if (vis.length >= 8 && stem.startsWith(vis)) {
+          prefixMatches.push({ idx: i, len: vis.length });
+        }
+      }
+    }
+    if (exactMatches.length === 1) return exactMatches[0];
+    if (exactMatches.length > 1) return exactMatches[0];
+    if (prefixMatches.length === 1) return prefixMatches[0].idx;
+    if (prefixMatches.length > 1) {
+      prefixMatches.sort((a, b) => b.len - a.len);
+      // Only accept truncated match if strictly longer than second-best (avoid child/adult prefix collision!)
+      if (prefixMatches[0].len > prefixMatches[1].len) return prefixMatches[0].idx;
+      return -1;
     }
     return -1;
-  }, matchPrefix).catch(() => -1);
+  }, fullStem).catch(() => -1);
 }
 
 async function attachRefsInDirectMode(page, selectors, refPaths, opts = {}) {
@@ -1286,7 +1308,7 @@ async function attachRefsInDirectMode(page, selectors, refPaths, opts = {}) {
   for (let idx = 0; idx < pathsToAttach.length; idx++) {
     const targetFile = pathsToAttach[idx];
     const fileStem = path.parse(targetFile).name;
-    const matchPrefix = fileStem.slice(0, 16).toLowerCase();
+    const matchPrefix = fileStem.toLowerCase();
     const beforeLoaded = (await countLoadedPromptChips(page)).loadedImgs;
 
     // 1. Open '+' Add-Ingredient picker (or Start Frame 'เริ่ม' chip for Frames Video)

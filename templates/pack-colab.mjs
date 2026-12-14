@@ -1054,10 +1054,15 @@ function buildNotebook(manifest) {
 
 function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const projectDir = path.resolve(opts.project);
+  let projectDir = path.resolve(opts.project);
   if (!fs.existsSync(projectDir)) {
-    console.error(`Project directory not found: ${projectDir}`);
-    process.exit(1);
+    const storiesCandidate = path.resolve(WORKSPACE_ROOT, "stories", opts.project);
+    if (fs.existsSync(storiesCandidate)) {
+      projectDir = storiesCandidate;
+    } else {
+      console.error(`Project directory not found: ${projectDir}`);
+      process.exit(1);
+    }
   }
   const projectName = path.basename(projectDir);
   const buildDir = path.join(projectDir, "build");
