@@ -844,7 +844,15 @@ export function auditScenePart(partPath, ctx = {}) {
     if (s.lighting !== undefined && enums.lighting && enums.lighting.size > 0 && !enums.lighting.has(s.lighting)) {
       report.errors.push(`${tag} Unknown lighting "${s.lighting}"`);
     }
-    if (s.grade !== undefined && enums.grade && enums.grade.size > 0 && !enums.grade.has(s.grade)) {
+    const VALID_CINEMA_GRADES = new Set([
+      "cinema-default",
+      "anime-vibrant",
+      "noir-dark",
+      "storybook-warm",
+      "historical-film",
+      "scifi-cool"
+    ]);
+    if (s.grade !== undefined && enums.grade && enums.grade.size > 0 && !enums.grade.has(s.grade) && !VALID_CINEMA_GRADES.has(s.grade)) {
       report.errors.push(`${tag} Unknown grade "${s.grade}"`);
     }
     if (Array.isArray(s.fx) && enums.fx && enums.fx.size > 0) {

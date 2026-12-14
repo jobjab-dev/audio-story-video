@@ -65,6 +65,18 @@
 }
 ```
 
+### 2.0B Multi-Genre Visual Craft & Cinematography Law (0 Extra Credits)
+
+1. **Genre-Neutral Art Style + Matching Colab `grade` Preset:** Lock ONE art style at Step 0 (`2D Theatrical Anime`, `Dark Painted / Ink Noir`, `Warm Storybook Gouache`, `Cinematic Concept Art`, `3D Stylized`) and pair it with a Colab GPU `grade` (`cinema-default`, `anime-vibrant`, `noir-dark`, `storybook-warm`, `historical-film`, `scifi-cool`).
+2. **Location Bible (`stories/<slug>/locations/<storyCode>_loc_<place>.png`):** Generate 3–5 master 16:9 sheets for recurring locations (palace hall, village house, forest shrine, spacecraft bridge) and attach them alongside character masters so architecture and lighting stay consistent across reverse-angle cuts.
+3. **Mandatory Shot Scale Variety (No Flat Lineup Staging):** Vary framing across every part: **`30%` Intimate Emotional Close-Ups** (eyes & expression), **`30%` Over-the-Shoulder / Foreground Framing** (blurred pillars, foliage, or shoulders in foreground to maximize 2.5D depth!), **`20%` Dramatic Low/High Angles**, and **`20%` Wide Establishing Vistas**.
+4. **Directional Rim Lighting in Every Prompt:** Specify directional backlighting / rim light (`golden rim lighting`, `cool moonlight rim`, `volumetric sunbeams`, `atmospheric foreground bokeh`) in every Flow still prompt.
+5. **Veo Slot Sizing (`6.5–10.5s`):** Size `videoCutscene` slots to `6.5–10.5s` so 8s Veo clips fit cleanly within `[0.75x–1.15x]` speed clamp without long frozen tails (and Colab GPU applies `unsharp=3:3:0.45` + 2.5D tail parallax automatically).
+6. **Supported GPU Cinema Compositor Fields in `data/partXX.json`:**
+   - `light`: `day`, `warm`, `sunset`, `golden`, `night`, `storm`, `cold`, `noir`, `mystic`
+   - `particles`: `motes`, `embers`, `fireflies`, `petals`, `snow`, `rain`, `mist`
+   - `grade` (part-level or scene-level): `cinema-default`, `anime-vibrant`, `noir-dark`, `storybook-warm`, `historical-film`, `scifi-cool`
+
 To guarantee **100% character face and costume consistency** across a 1–4 hour story, always run generation in 3 phases with a mandatory human gate after Phase 1:
 
 1. **Phase 1 (`master_char`):**
