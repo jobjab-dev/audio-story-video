@@ -352,8 +352,9 @@
       el.setAttribute("font-size", String(sz));
       guard++;
     }
-    const pillRect = el.parentElement && el.parentElement.querySelector("rect.thumb-pill-bg");
-    const pillOuter = el.parentElement && el.parentElement.querySelector("rect.thumb-pill-outer");
+    const isGroup = el.parentElement && el.parentElement.tagName && el.parentElement.tagName.toLowerCase() === "g";
+    const pillRect = isGroup ? el.parentElement.querySelector("rect.thumb-pill-bg") : null;
+    const pillOuter = isGroup ? el.parentElement.querySelector("rect.thumb-pill-outer") : null;
     if (pillRect) {
       const w = Math.min(maxWidth + 84, Math.max(380, Math.round(el.getComputedTextLength() + 88)));
       const align = pillRect.getAttribute("data-align") || "center";
@@ -479,8 +480,9 @@
 
   // LAYOUT 2: "hero-closeup" — Asymmetric cinematic BG + rim-lit large hero on right + bold 2-line hook on left
   function renderHeroCloseup() {
-    // Blurred procedural BG or hybrid bgImage
-    stage.appendChild(createBackgroundLayer({ blur: true }));
+    // Blurred procedural BG or crisp hybrid bgImage when heroChar is part of the painted artwork
+    const heroCfg = DATA.heroChar || DATA.rightChar || DATA.leftChar;
+    stage.appendChild(createBackgroundLayer({ blur: Boolean(heroCfg) }));
 
     // Asymmetric dark vignette + left text scrim + dramatic right rim glow
     const atmLayer = document.createElement("div");
@@ -509,7 +511,6 @@
     if (propLayer) stage.appendChild(propLayer);
 
     // Large expressive close-up hero on right (~68-78% viewport height face)
-    const heroCfg = DATA.heroChar || DATA.rightChar || DATA.leftChar;
     const heroActor = createThumbActor(heroCfg, { x: 940, y: 315, scale: 3.35, flip: true });
     if (heroActor) stage.appendChild(heroActor);
 
@@ -537,11 +538,11 @@
     }
     if (line1) {
       textMarkup +=
-        `<text class="thumb-line1" x="64" y="318" text-anchor="start" font-family="NotoSerifThai, sans-serif" font-size="${s1}" font-weight="900" fill="${pal.text1}" stroke="${pal.stroke}" stroke-width="24" stroke-linejoin="round" paint-order="stroke fill">${esc(line1)}</text>`;
+        `<text class="thumb-line1" x="48" y="318" text-anchor="start" font-family="NotoSerifThai, sans-serif" font-size="${s1}" font-weight="900" fill="${pal.text1}" stroke="${pal.stroke}" stroke-width="24" stroke-linejoin="round" paint-order="stroke fill">${esc(line1)}</text>`;
     }
     if (line2) {
       textMarkup +=
-        `<g transform="translate(64, 466) rotate(-1.2)">` +
+        `<g transform="translate(48, 466) rotate(-1.2)">` +
         `<rect class="thumb-pill-bg" data-align="left" x="0" y="-56" width="${pillW}" height="106" rx="20" fill="${pal.pillBg}" stroke="${pal.accent}" stroke-width="6" />` +
         `<rect class="thumb-pill-outer" x="-5" y="-61" width="${pillW + 10}" height="116" rx="24" fill="none" stroke="${pal.stroke}" stroke-width="7" />` +
         `<text class="thumb-line2" x="${pillW / 2}" y="26" text-anchor="middle" font-family="NotoSerifThai, sans-serif" font-size="${s2}" font-weight="900" fill="${pal.text2}" stroke="${pal.stroke}" stroke-width="18" stroke-linejoin="round" paint-order="stroke fill">${esc(line2)}</text>` +
@@ -553,8 +554,8 @@
     textLayer.innerHTML = `<svg class="thumb-text-svg" viewBox="0 0 1280 720" xmlns="${SVG_NS}">${textMarkup}</svg>`;
     stage.appendChild(textLayer);
     const svgEl = textLayer.querySelector("svg");
-    autoFitSvgText(svgEl, ".thumb-line1", 680, 74);
-    autoFitSvgText(svgEl, ".thumb-line2", 620, 58);
+    autoFitSvgText(svgEl, ".thumb-line1", 600, 74);
+    autoFitSvgText(svgEl, ".thumb-line2", 560, 58);
   }
 
   // LAYOUT 3: "mystery-reveal" — Glowing centerpiece prop/creature + volumetric rays + hero/silhouette + top/bottom framing

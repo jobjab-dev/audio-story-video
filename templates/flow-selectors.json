@@ -1,0 +1,201 @@
+{
+  "version": "3.1",
+  "flowUrl": "https://flow.google.com",
+  "urlHostMatches": [
+    "flow.google.com",
+    "labs.google"
+  ],
+  "criticalKeys": [
+    "promptInput",
+    "generateButton",
+    "referenceUploadInput"
+  ],
+  "promptInput": [
+    "flow-rich-text-editor.prompt-input .ProseMirror[role='textbox']",
+    "flow-base-prompt-box div[contenteditable='true'][role='textbox']",
+    "div[contenteditable='true'][role='textbox'][aria-label*='สร้าง']",
+    "div[contenteditable='true'][role='textbox']",
+    "textarea[placeholder*='Describe']",
+    "textarea[placeholder*='Prompt']",
+    "textarea[aria-label*='Prompt']",
+    "textarea"
+  ],
+  "modeMenu": [
+    "button.settings-trigger-button",
+    "button[aria-label='การตั้งค่า']",
+    "button[aria-label='การตั้งค่า Agent']",
+    "button[aria-label*='Mode']",
+    "button:has-text('Frames to Video')",
+    "button:has-text('Ingredients to Video')",
+    "button:has-text('Image')"
+  ],
+  "modes": {
+    "image": [
+      "[role='menuitem']:has-text('รูปภาพ')",
+      "[role='option']:has-text('รูปภาพ')",
+      "[role='menuitem']:has-text('Create Image')",
+      "[role='option']:has-text('Image')",
+      "button:has-text('Image')"
+    ],
+    "image_with_ref": [
+      "[role='menuitem']:has-text('รูปภาพ')",
+      "[role='option']:has-text('รูปภาพ')",
+      "[role='menuitem']:has-text('Create Image')",
+      "[role='option']:has-text('Image')",
+      "button:has-text('Image')"
+    ],
+    "image_to_video": [
+      "[role='menuitem']:has-text('เฟรมเป็นวิดีโอ')",
+      "[role='option']:has-text('เฟรมเป็นวิดีโอ')",
+      "[role='menuitem']:has-text('Frames to Video')",
+      "[role='option']:has-text('Frames to Video')",
+      "[role='menuitem']:has-text('Image to Video')",
+      "button:has-text('Frames to Video')"
+    ],
+    "ingredients_to_video": [
+      "[role='menuitem']:has-text('องค์ประกอบเป็นวิดีโอ')",
+      "[role='option']:has-text('องค์ประกอบเป็นวิดีโอ')",
+      "[role='menuitem']:has-text('Ingredients to Video')",
+      "[role='option']:has-text('Ingredients to Video')",
+      "button:has-text('Ingredients to Video')"
+    ]
+  },
+  "referenceUploadInput": [
+    "flow-add-menu button.add-menu-trigger",
+    "button[aria-label='เพิ่มองค์ประกอบลงในช่องพรอมต์']",
+    "button[aria-label='เมนูเพิ่มสื่อ']",
+    "input[type='file'][accept*='image']",
+    "input[type='file']"
+  ],
+  "referenceUploadMenuOption": [
+    "button.sidebar-upload-btn",
+    "button:has-text('อัปโหลดสื่อ')",
+    "[role='menuitem']:has-text('อัปโหลด')",
+    "[role='menuitem']:has-text('Upload')",
+    "button:has-text('อัปโหลด')",
+    "button:has-text('Upload')",
+    "input[type='file']"
+  ],
+  "uploadConsentConfirm": [
+    ".mat-mdc-dialog-panel button:has-text('ฉันยอมรับ')",
+    "button:has-text('ฉันยอมรับ')",
+    ".mat-mdc-dialog-panel button:has-text('I agree')",
+    "button:has-text('I agree')",
+    "button:has-text('Accept')"
+  ],
+  "addToPromptConfirm": [
+    "button.detail-add-to-prompt-btn",
+    "button:has-text('เพิ่มไปยังพรอมต์')",
+    "button:has-text('Add to prompt')"
+  ],
+  "videoApproveButton": [
+    "flow-permission-message .option-row:not(.read-only):has-text('อนุมัติ')",
+    "flow-permission-message .option-row:not(.read-only):has-text('Approve')",
+    "button:has-text('อนุมัติ')",
+    "button:has-text('Approve')"
+  ],
+  "aspectRatioButton": [
+    "button.settings-trigger-button",
+    "button[aria-label='การตั้งค่า']",
+    "button[aria-label*='Aspect']",
+    "button:has-text('16:9')",
+    "button:has-text('แนวนอน')",
+    "button:has-text('Landscape')"
+  ],
+  "aspectRatios": {
+    "16:9": [
+      "[role='option']:has-text('16:9')",
+      "[role='menuitem']:has-text('แนวนอน')",
+      "[role='menuitem']:has-text('Landscape')",
+      "button:has-text('16:9')"
+    ],
+    "2:3": [
+      "[role='option']:has-text('9:16')",
+      "[role='option']:has-text('แนวตั้ง')",
+      "[role='option']:has-text('Portrait')",
+      "button:has-text('Portrait')"
+    ],
+    "9:16": [
+      "[role='option']:has-text('9:16')",
+      "[role='menuitem']:has-text('แนวตั้ง')",
+      "[role='menuitem']:has-text('Portrait')",
+      "button:has-text('9:16')"
+    ]
+  },
+  "tierMenu": [
+    "button.settings-trigger-button",
+    "button[aria-label='การตั้งค่า']",
+    "button[aria-label='การตั้งค่า Agent']",
+    "button[aria-label*='Model']",
+    "button:has-text('Veo')"
+  ],
+  "tiers": {
+    "standard": [
+      "[role='option']:has-text('Veo 3.1 - Fast')",
+      "[role='option']:has-text('Lite')",
+      "[role='option']:has-text('Lower Priority')",
+      "[role='menuitem']:has-text('Lite')"
+    ],
+    "hero": [
+      "[role='option']:has-text('Veo 3.1 - Quality')",
+      "[role='option']:has-text('Quality')",
+      "[role='option']:has-text('Veo 3.1 - Fast')",
+      "[role='menuitem']:has-text('Quality')"
+    ]
+  },
+  "generateButton": [
+    "flow-generate-icon-button button[type='submit']",
+    "flow-base-prompt-box button[type='submit']",
+    "button[aria-label='เริ่มสร้าง']",
+    "button[aria-label*='Generate']",
+    "button[aria-label*='Create']",
+    "button:has-text('Generate')",
+    "button[type='submit']"
+  ],
+  "generatingIndicator": [
+    "[role='progressbar']",
+    "[aria-busy='true']",
+    "mat-progress-spinner",
+    "text=/กำลังสร้าง|Generating|Creating|Queueing|Rendering/i"
+  ],
+  "downloadButton": [
+    "button[aria-label*='ดาวน์โหลด']",
+    "button[aria-label*='Download']",
+    "a[download]",
+    "button:has-text('ดาวน์โหลด')",
+    "button:has-text('Download')"
+  ],
+  "resultMedia": {
+    "image": [
+      "cdk-virtual-scroll-viewport img",
+      "flow-chat-scroller img",
+      "img[src^='blob:']",
+      "img[src*='googleusercontent']",
+      "main img"
+    ],
+    "video": [
+      "cdk-virtual-scroll-viewport video",
+      "flow-chat-scroller video",
+      "video[src^='blob:']",
+      "video source[src]",
+      "video[src]"
+    ]
+  },
+  "anomalies": {
+    "captcha": [
+      "iframe[src*='recaptcha'][src*='bframe']",
+      "iframe[src*='hcaptcha']",
+      "iframe[src*='turnstile']",
+      "text=/verify you are human|complete the captcha|unusual traffic|ยืนยันว่าคุณไม่ใช่โปรแกรม/i"
+    ],
+    "rateLimit": [
+      "text=/rate limit|too many requests|quota exceeded|try again later|daily limit|credits exhausted|ถึงขีดจำกัด|โควต้า|เราพบกิจกรรมที่ผิดปกติ|unusual activity/i"
+    ],
+    "errorBanner": [
+      "[role='alert']:has-text('failed')",
+      "[role='alert']:has-text('error')",
+      "[role='alert']:has-text('ผิดพลาด')",
+      "text=/couldn't generate|generation failed|something went wrong|policy violation|ไม่สามารถสร้างได้/i"
+    ]
+  }
+}

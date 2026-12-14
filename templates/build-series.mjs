@@ -1,15 +1,57 @@
-// Usage: node scripts/build-series.mjs [01..NN | all]
+// Usage: node scripts/build-series.mjs [01..NN | all] [--root <dir>] [--mode hd2d] [--fps 60]
 // Builds lightweight 16:9 data-driven HyperFrames projects in build/partXX/ from data/partXX.json
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 
-const arg = process.argv[2] || "all";
-const rootDir = process.cwd();
+const rawArgs = process.argv.slice(2);
+let mode = "";
+let fpsFlag = "";
+let rootArg = "";
+const posArgs = [];
+for (let i = 0; i < rawArgs.length; i++) {
+  if (rawArgs[i] === "--mode" && rawArgs[i + 1]) mode = rawArgs[++i];
+  else if (rawArgs[i] === "--fps" && rawArgs[i + 1]) fpsFlag = rawArgs[++i];
+  else if (rawArgs[i] === "--root" && rawArgs[i + 1]) rootArg = rawArgs[++i];
+  else posArgs.push(rawArgs[i]);
+}
+const arg = posArgs[0] || "all";
+const rootDir = rootArg ? path.resolve(rootArg) : process.cwd();
 const dataDir = path.join(rootDir, "data");
 const engineDir = path.join(rootDir, "engine");
 const assetsDir = path.join(rootDir, "assets");
 const chunksDir = path.join(rootDir, "audio", "chunks");
 const buildRoot = path.join(rootDir, "build");
+
+function tryDelegateHd2d() {
+  const sampleFile = arg === "all"
+    ? (fs.existsSync(dataDir) ? fs.readdirSync(dataDir).find((f) => /^part\d+(?:_hd2d)?\.json$/i.test(f)) : null)
+    : `part${arg}.json`;
+  let isHd2d = mode === "hd2d";
+  if (!isHd2d && sampleFile && fs.existsSync(path.join(dataDir, sampleFile))) {
+    try {
+      const sample = JSON.parse(fs.readFileSync(path.join(dataDir, sampleFile), "utf8"));
+      if (sample && (sample.engine === "hd2d" || sample.engine === "hd2d-v3")) isHd2d = true;
+    } catch {
+      // Fall through to SVG builder
+    }
+  }
+  if (!isHd2d) return false;
+  const hd2dCandidates = [
+    path.join(rootDir, "engine-hd2d", "scripts", "build-hd2d.mjs"),
+    path.join(path.dirname(rootDir), "engine-hd2d", "scripts", "build-hd2d.mjs"),
+    path.join(rootDir, ".agents", "skills", "audio-story-video", "templates", "engine-hd2d", "scripts", "build-hd2d.mjs")
+  ];
+  const hd2dScript = hd2dCandidates.find((p) => fs.existsSync(p));
+  if (!hd2dScript) throw new Error("HD-2D mode requested, but engine-hd2d/scripts/build-hd2d.mjs was not found.");
+  const target = arg === "all" ? "all" : `part${arg}`;
+  const runArgs = [hd2dScript, rootDir, target];
+  if (fpsFlag) runArgs.push("--fps", fpsFlag);
+  const res = spawnSync(process.execPath, runArgs, { stdio: "inherit", windowsHide: true });
+  process.exit(res.status ?? 0);
+}
+
+tryDelegateHd2d();
 
 const XF = 0.4;
 
@@ -148,6 +190,8 @@ function buildPart(num) {
     cont: Boolean(s.cont),
     bg: s.bg || fallbackBg,
     cutscene: s.cutscene || undefined,
+    insert: s.insert || undefined,
+    videoCutscene: s.videoCutscene || undefined,
     char: Array.isArray(s.char) ? s.char : [],
     pose: Array.isArray(s.pose) ? s.pose : [],
     mood: Array.isArray(s.mood) ? s.mood : undefined,

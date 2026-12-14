@@ -3,358 +3,141 @@ name: audio-story-video
 description: Use when creating a multi-part animated HyperFrames story video from either a story topic/idea (needing script + audio first) or an existing narrated audio file (MP3, WAV, M4A, audiobook, folklore, history, or podcast), especially when minimizing AI token usage, staying strictly faithful to the source, avoiding Studio 403 errors on Windows, or rendering long videos on a standard laptop.
 ---
 
-# Audio-to-Animated-Story Video (HyperFrames Data-Driven Pipeline)
+# Audio-to-Animated-Story Video (HyperFrames Data-Driven Pipeline v3)
 
 ## Overview
 
-Turn any long narrated audio file into a complete, narration-synced animated HyperFrames video series using **one reusable data-driven engine + compact per-part JSON**, keeping AI token usage minimal and rendering 100% offline.
+Turn any long narrated audio file (1–4+ hours) into a studio-grade animated **HyperFrames** video series by separating the **Brain** (Antigravity writing compact JSON & Flow queues), the **Hands** (0-Token Playwright CDP Google Flow batch runner), and the **Renderer** (reusable HD-2D v3 / Pure SVG engine + offline FFmpeg cutscene splicer & `-14 LUFS` audio master).
 
-**Core principle:** Separate reusable motion/layout code (written once from bundled `templates/`) from per-story art (`characters.svg`, `backgrounds.js`) and per-part story data (`data/partXX.json`). Never hand-write per-scene HTML, never spawn parallel episode subagents, and never burn tokens on PNG snapshot loops or inline batch rendering.
+> **Progressive Disclosure:** For **Option B v3 (Flagship HD-2D Multi-Pose + Google Flow)**, load [`references/flow-hd2d-v3.md`](references/flow-hd2d-v3.md) at **Step 2** and **Step 4**. For science/STEM topics, load [`references/science-storytelling.md`](references/science-storytelling.md) before scripting.
 
-## Quick Reference
+---
 
-| Phase | Artifact Produced | Token / Runtime Rule |
+## Pipeline Map & Mandatory Human Gates (Step 0–7)
+
+| Phase | Artifact Produced | Mandatory Gate / Rule |
 |---|---|---|
-| **0. Intake & Style** | Topic/source, audience, narration tone, **visual mode (MUST ASK FIRST: Option A Pure SVG v2.2 / Option C True Hybrid 80/20 or 50/50 / Option B HD-2D v2 / Option D 3D)**, **art style**, `16:9`, subtitles (`off`) | **MUST stop & ask user to confirm visual mode/ratio before creating any rigs, BGs, or images**; if no audio yet, write faithful script before Step 1 |
-| **1. Audio & Text** | `audio/chunks/partXX.m4a` + `transcripts/parts_compact/partXX.txt` | **Voice-First Gate** (user approves voiceover first); transcribe **once** (`start-end\|text` `0..300s`) |
-| **2. Library & Art** | Option A SVG Code v2.2 (0 AI images): `story-config.js`, `characters.svg`→`characters.js`, `backgrounds.js`; **Option C True Hybrid 80/20**: SVG Rigs v2.2 + painted 16:9 AI `assets/bgs/` + animated `assets/props/` + `1–3` Key-Art `assets/cutscenes/` per tale (~10–20 total/long film); Option B HD-2D v2: `asset-library/` | **Ask visual mode first!** Option A uses 0 AI images; Option C 80/20 balances painted art + real limb acting safely within image-gen quota |
-| **3. Pilot Gate** | `build/part01` live in HyperFrames Studio | Real copied `assets/` (no junctions); wait for user approval |
-| **4. Author JSON** | `data/part01.json` .. `data/partNN.json` | Single session; batch-read 3–4 transcripts, batch-write 3–4 JSONs (with v2 `beats`, `lighting`, `grade`, `focus`, `shot`, `transition`, `cutscene`) |
-| **5. Build & QA** | `build/part01/` .. `build/partNN/` | `node scripts/build-series.mjs all` + `node scripts/qa-series.mjs --all --check-rig --check-meta --check-shorts` (**0 Chrome, <2s**) |
-| **6. Render & Mix** | `renders/partXX.mp4` + `renders/full_story.mp4` | Offline `render-all.ps1` (`-MasterAudio` `-14 LUFS`, optional `-Theme`/`-AudioLib` via `mix-soundscape.mjs`) + FFmpeg `60fps` HQ Shorts / optional `render-shorts.ps1` (**0 AI tokens**) |
-| **7. Publish Pack** | `YOUTUBE_METADATA.md` + `templates/thumbnail-template/` (`1280×720`) + `9:16` HQ Illustrated Shorts (default) / `templates/shorts-template/` (optional) | High-CTR thumbnail layouts (`versus-split`, `hero-closeup`, `mystery-reveal`) + Default **HQ Illustrated Cinema Shorts** (`1080×1920 @ 60fps`, no subtitles) / optional deterministic Shorts v2; exact chapter timestamps from `data/partXX.json` |
+| **0. Intake & Style** | Topic/source, audience, duration, **Visual Mode**, **Video Motion Mode** (`hybrid-i2v` vs `all-i2v`), **Shot Density / Flow Budget** (`quota-saver` / `balanced` / `cinema-max` / `custom`), art style, `16:9`, subtitles (`off`) | **HARD GATE:** Confirm visual mode, **Image-to-Video density** (`hybrid-i2v` vs `all-i2v`), **Shot Density / Flow Budget** (`quota-saver` `8–12`/part, `balanced` `14–20`/part, `cinema-max` `28–38`/part, or `custom` — zero duplicate scene reuse), AND exact art style before authoring `flow-queue.json`, writing rigs, or generating assets. |
+| **0.5. Script** *(if no audio)* | `script/<story>_script.txt` | **5–10s Micro-Hook Gate** (`80–150` Thai chars, `<= 160` max) + unabridged act-by-act budget (`~775` Thai chars/min). |
+| **1. Audio & Text** | `audio/chunks/partXX.m4a` + `transcripts/parts_compact/partXX.txt` | **Voice-First Gate:** Quote cost / confirm approved master voiceover before slicing (`300s`) and one-time Whisper transcription (`start-end\|text`). |
+| **2. Assets & Art** | **Option B v3 (Flagship):** `flow-queue.json` ➔ `assets/raw_flow/` ➔ `ingest-flow.mjs` ➔ `qa_assets_sheet.html`; **Option A (Backup):** `characters.svg` + `backgrounds.js`; **Option C:** Hybrid 80/20 | **Human Character Approval Gate (Option B v3):** Stop after Phase 1 (`master_char`) for face approval before running Phase 2 (`char_poses`) & Phase 3 (`bgs`/`inserts`/`cutscenes`). Load `references/flow-hd2d-v3.md`. |
+| **3. Pilot Gate** | `build/part01` live in HyperFrames Studio (`localhost:3007`) | **HARD STOP:** Author & build ONLY `part01` first; wait for explicit user approval before Part 02+. |
+| **4. Author JSON** | `data/part01.json` .. `data/partNN.json` | Single session, batch-read 3–4 transcripts -> batch-write 3–4 compact JSONs (`shot`, `transition`, `beats[].macro`, `insert`, `videoCutscene`). Load `references/flow-hd2d-v3.md`. |
+| **5. Build & QA** | `build/part01/` .. `build/partNN/` | `node scripts/build-series.mjs all` (or `build-hd2d.mjs`) + `node scripts/qa-series.mjs --all --check-flow --check-meta` (**0 Chrome, <2s**). |
+| **6. Render & Mix** | `renders/partXX_16x9.mp4` + `renders/full_story_mastered.mp4` | Offline `scripts/render-all.ps1` (60fps HD-2D v3 + FFmpeg overlay cutscene splicing + `-MasterAudio` `-14 LUFS`, 0 AI tokens). |
+| **7. Publish Pack** | `YOUTUBE_METADATA.md` + `1280×720` Thumbnail + `9:16` HQ Illustrated Shorts | Titles strictly `<= 95` UTF-16 chars; separate YouTube vs Facebook descriptions; auto-check `YEAR_CONTENT_ROADMAP_52WEEKS.md`. |
 
-## Step-by-Step Pipeline
+---
 
-### Step 0: Story Intake, Audience, Length & Style Alignment (Ask First)
+## Step 0: Story Intake & Visual Mode Hard Gate
 
-Whether the user starts with just a **story idea/topic** or already has a **narrated audio file**, ask and confirm these items before writing any script, rigs, or backgrounds:
-1. **Story & starting point:** What story, literature, history, or topic? Do they already have a recorded/TTS audio file, or should we write the narration script first? *(If `YEAR_CONTENT_ROADMAP_52WEEKS.md` exists in the workspace root and the user hasn't picked a title yet, suggest the next unchecked `- [ ]` story from the current week.)*
-2. **Target audience & duration:** Who is this video for, and what target duration is expected? **No fixed short cap** — the pipeline chunks any audio into 5-minute parts (`12–48+` parts) for **1–4+ hour long-form videos (`60–240+ minutes`)**, NEVER a 10-minute summary unless explicitly requested. For inherently short tales (e.g., Aesop, Sri Thanonchai, Nasreddin, Grimms, Poe, Sherlock short stories), bundle multiple canonical tales into a **1–4 hour Thematic Anthology / Omnibus** rather than short 10–25 minute clips.
-3. **Narration & storytelling style** (offer the proven default style when unspecified):
-   - **5–10 Second Micro-Hook First — ZERO Preamble, ZERO Bloated Flashback (`0:00–0:10`):**
-     - **HARD CAP:** Strictly **5–10 seconds (`~80–150` non-whitespace Thai chars, `2–3` short spoken sentences MAX)** — NEVER a 25–50s poetic scene description or full-climax spoiler dump, and NEVER slow greetings, channel intros, or textbook lectures (`"สวัสดีครับ วันนี้จะมาเล่า..."`, `"วรรณคดีเรื่องนี้แต่งโดย..."`).
-     - **Mandatory 3-Beat Micro-Hook Formula:**
-       1. **`0:00–0:04` (Instant Curiosity Line):** 1 short, punchy hook sentence spotlighting ONE gripping paradox, betrayal, or fatal act from the story (spark curiosity — do NOT over-describe scenery or spoil how the whole ending resolves).
-       2. **`0:04–0:08` (Anchor Story Title):** Explicitly name **what story or anthology this is** (`"นี่คือ 'คาวี'..."` / `"นี่คือ 5 นิทานกริมม์ต้นฉบับดิบ..."`) so listeners immediately know what story they are watching — NEVER open out of nowhere with unnamed characters leaving viewers confused about which story it is.
-       3. **`0:08–0:10` (Smooth Pivot into Act 1):** Bridge naturally in half a line straight into chronological Scene 1 — NEVER an abrupt, clunky `"ย้อนกลับไปสู่จุดเริ่มต้นของเรื่องราวอันแสนเข้มข้น..."` flashback cliff.
-   - **Unabridged, visual, and chronological:** After the 5–10s Micro-Hook, tell the **full canonical story from beginning to end** with rich scene-by-scene detail so listeners clearly picture every event. Never compress a classic epic/folktale into a short summary.
-   - **Raw, dark, direct & uncensored:** Keep all canonical dark, tragic, brutal, cruel, or mature plot events intact and direct from the original literature/folklore — do NOT sanitize, skip, or summarize harsh events into one polite sentence (keep video visuals tasteful/symbolic for platform safety, never bowdlerize the narration).
-   - **Strictly faithful — zero fabrication, zero personal opinion:** Stick strictly to the canonical source. Never invent new plot twists, filler subplots, or modern jokes, and never inject personal commentary, editorializing, or moralizing lessons ("what we can learn from this...").
-4. **Visual Production Method & Art Style — HARD PRE-PRODUCTION GATE (MUST ASK USER FIRST — NEVER ASSUME OR START BEFORE CONFIRMATION):**
-   - **MANDATORY ASK-BEFORE-STARTING RULE:** Even if the user drops an audio file directly or mentions a general vibe, **STOP and explicitly ask the user to confirm the exact visual mode (and Hybrid ratio if Option C) BEFORE writing any rigs, writing `backgrounds.js`, or generating a single AI image.** Prefer `ask_question` (or a clear numbered choice menu) that states the trade-offs — real limb animation vs. painted art richness vs. token cost vs. AI image-generation quota risk:
-      1. **Option A — Pure 2D SVG Code v2.2 (`engine/engine.js` + `engine/story-config.js` + `backgrounds.js` + `characters.svg`/`characters.js` + local offline `gsap.min.js`) [Zero AI Images, Zero Image-Quota Risk]:** 100% code-drawn **Parametric SVG Character Rigs v2.2** (2-joint forearms, `.part-pupils` eye-gaze, `.part-hand-prop` toggleable props via `heldProp`, cel-shading overlays, 8 dynamic facial moods, secondary hair/sabai motion) + **Studio-Grade Zero-Token Cinema Engine v2.2** (Auto-DOF lens blur on `closeup`/`medium`, directional rim-light `drop-shadow`, grounded floor shadows independent of bounce, automatic active-listener head nods, organic steadicam float, `.bg-cloud-drift`/`.bg-foliage-sway` ambient life, `flashback`/`dream` cinema letterbox bars, and optional `chapter` lower-third cards). **ZERO AI image generation, ZERO reused static AI backdrops/templates across stories (safest against YouTube Inauthentic/Template flags), fastest offline laptop render, lowest token usage, tiny portable ZIP.** Always bundle local `assets/gsap.min.js` (never CDN `jsdelivr`) and check `channel_style_history.json` so consecutive stories never repeat the same visual identity.
-      2. **Option C — True Hybrid 80/20 (`engine/engine.js` + Articulated SVG Rigs v2.2 + Painted 16:9 AI BGs + Selective Key-Art Cutscenes) [Recommended when user wants painted art + real limb animation]:** ~80% live articulated SVG Character Rigs v2.2 (arms, forearms, eyes, moods, hand-props, grounded low-bounce motion) acting over painted 16:9 AI backdrops (`assets/bgs/`) + animated transparent PNG signature props (`assets/props/`), interleaved with ~20% full-bleed painted 16:9 Key-Art Action Cutscenes (`cutscene` scene field, `assets/cutscenes/`) reserved strictly for the **1–3 biggest iconic or complex action beats per tale** (~10–20 cutscenes total per 60–90 min video). Delivers rich painted atmosphere + real expressive acting + low tokens while staying safely within `image-generator` quota.
-      3. **Option C (50/50) — Heavy Cutscene Hybrid:** ~50% animated SVG Rigs + ~50% painted Key-Art Cutscenes *(**MUST warn user upfront:** on 60–120+ min videos, 50/50 requires ~40–60+ cutscenes and risks exhausting `image-generator` HTTP 429 `RESOURCE_EXHAUSTED` quota mid-project — best reserved for shorter videos or multi-window generation)*.
-      4. **Option B — HD-2D Cinema Diorama v2 (`engine-hd2d/` + `asset-library/`) [Optional AI Mode]:** Multi-pose 2D AI Storybook Cutouts + 16:9 Painterly AI Cyclorama Backdrops on a Three.js 3D stage with standee lighting harmonization, subtle `FogExp2`, soft procedural sprite particles, and config-driven `STORY.props`/`crowds`. *(**Inform user upfront:** characters are single-sheet cutouts without articulated joints — best for calm atmospheric storytelling, not heavy limb acting.)* Reuses `asset-library/manifest.json` (Step 2A), NEVER reusing lead characters across stories.
-      5. **Option D — Full 3D Cinema (`engine-3d/` + `asset-library-3d/`):** Advanced pure-3D `.glb` Mixamo characters & 3D sets (best only when custom rigged `.glb` assets are already supplied).
-   - **Proactively Recommend Style & Theme Matched to the Story (MANDATORY):** Analyze the story's genre, era, and emotional tone, then **proactively propose a tailored Recommendation** (Method + Art Style + Color Theme + Title Card Mood + Soundscape) plus 1–2 alternatives before asking the user to confirm:
+Before creating any art, rigs, or queues, confirm:
+1. **Story & starting point:** Topic/literature/folklore or existing audio file? *(If `YEAR_CONTENT_ROADMAP_52WEEKS.md` exists, suggest the next unchecked `- [ ]` title.)*
+2. **Target duration:** No short cap — chunk into 5-minute parts (`12–48+` parts) for **1–4+ hour** unabridged videos (bundle inherently short tales into a 1–4 hour Thematic Anthology).
+3. **Narration style:**
+   - **5–10s Micro-Hook (`0:00–0:10`, `80–150` Thai chars, 2–3 sentences):** (1) Instant curiosity paradox/conflict -> (2) Explicitly name the story -> (3) Smooth half-line bridge straight into Act 1. Zero greetings, zero lectures, zero 45s flashback spoiler walls.
+   - **Unabridged, chronological, raw & faithful:** Keep canonical dark/dramatic events intact without sanitizing, fabricating twists, or adding personal morals.
+4. **Visual Mode Hard Gate (MUST ASK FIRST — Recommend Option B v3 as Flagship):**
+   1. **Option B v3 — Full-Frame Flow Anime Cinema (`engine-hd2d/` + `scripts/flow-runner.mjs`) [Flagship Recommended for 1h+ Cinema]:** Lock all named characters via Phase 1 Turnaround Sheets in Google Flow, then generate **Full-Frame 16:9 Composed Anime Scene Shots (`1600×900`, 0 credits, safe Direct Mode `--direct --project-per-part --concurrency 2 --video-concurrency 1`, zero floating cutouts!)**. **TWO MANDATORY SUB-GATES (MUST ASK USER BEFORE AUTHORING `flow-queue.json`):**
+      - **Video Motion Mode:**
+        - **`hybrid-i2v` (Selective Image-to-Video — Recommended Default / Low-Credit):** Opening Micro-Hook (`0:00–0:08`) + **2–4 selective Image-to-Video (`videoCutscene`, Veo 3.1 Lite)** peak scenes per 5-minute part (`~15–25 credits / 5-min part`); remaining scenes animate at 60fps via **smooth one-way 0-Quota GPU 2.5D Depth Parallax + Optical Bokeh DOF** (`push-in`, `pull-out`, `pan`, `tilt`, `ken-burns`), particles & glow (**NEVER spam periodic `punch_zoom`/`shake` on calm scenes** — reserve strictly for rare physical impact/shock moments).
+        - **`all-i2v` (Full AI Drama — Image-to-Video on EVERY Scene):** First generate 0-credit Full-Frame 16:9 Anime keyframes for **every scene** (locking 100% character/art consistency via Phase 1 Turnaround Sheets), then animate **every scene** with `image_to_video` (Veo 3.1 Lite, `~5 credits/scene`). Always quote total credit budget and get explicit user approval before running Phase 3 video jobs.
+      - **Shot Density / Flow Daily Quota Preset (NEVER hardcode — let user pick based on length & Flow's daily rolling cap; ZERO duplicate scene/image reuse):**
+        - **`quota-saver` (`8–12` unique imgs/5-min part; ~75–110 imgs per 45m / ~100–145 per 60m — Recommended for 45–60m+ 1-day runs):** Zero duplicate image reuse — generate fewer context-anchored bespoke shots (~25–35s hold) animated with **smooth one-way 0-Quota GPU 2.5D Depth Parallax + optional one-way `cam: "reframe"` beats** (ZERO rubber-band `punch_zoom`/`shake` bounce spam!), lighting & particle shifts + selective `videoCutscene`.
+        - **`balanced` (`14–20` unique imgs/5-min part; ~130–185 imgs per 45m / ~170–240 per 60m):** Zero duplicate image reuse; fresh bespoke shot on every major narrative beat + `beats[]` camera moves every 4–6s.
+        - **`cinema-max` (`28–38` unique imgs/5-min part; ~260–340 imgs per 45m / ~340–450 per 60m):** Maximum storyboard density; best for 5–20m videos or multi-day Flow runs.
+        - **`custom`:** User specifies exact target images/part or total image budget.
+      - **Variable Narrative-Synced Pacing:** cut strictly on story/emotion beats (`2.5–4.5s` action/twists, `4.5–7.5s` dialogue, `8–11.5s` emotional/I2V holds — NEVER fixed equal intervals, never `< 2.5s`). *(Optional legacy sub-mode: HD-2D Multi-Pose Cutouts on 16:9 BGs when explicitly requested.)*
+   2. **Option A — Pure 2D SVG Code v2.2 (`engine/engine.js` + `characters.svg` + `backgrounds.js`) [Zero AI Images Backup]:** 100% code-drawn articulated SVG rigs (2-joint forearms, `.part-pupils`, `.part-hand-prop`, 8 moods) + 3-layer parallax SVG backgrounds. Zero AI images, smallest ZIP, fastest laptop render. Follow `svg-hyperframes-craft`.
+   3. **Option C — True Hybrid 80/20 (`engine/engine.js` + SVG Rigs v2.2 + Painted 16:9 BGs + Selective Key-Art Cutscenes):** ~80% articulated SVG acting + ~20% painted Key-Art CGs (~10–20 cutscenes/long film; cap concurrent `image-generator` calls at 3–4). Warn upfront if user asks for 50/50 quota risk.
+   4. **Option D — Full 3D Cinema (`engine-3d/`):** Only when custom rigged `.glb` assets are already supplied.
+5. **Proactively recommend a story-matched Theme Pack** (`T1`–`T6`, color mood, title card, soundscape) and check `channel_style_history.json` so consecutive stories never repeat the same visual identity.
 
-     | Story Genre / Mood | Recommended Method & Art Style | Color Theme & Title Card | Suggested Soundscape (Offline Mix) |
-     |---|---|---|---|
-     | **Warm / Magical Folktales** (e.g., *Pla Bu Thong*, *Sang Thong*) | **Option A Pure 2D SVG Code v2.2** OR **Option C True Hybrid 80/20** (Warm Storybook Palette) / Option B HD-2D | Warm golden-ochre gouache, ornate gold-trimmed serif card (`T1`/`T2`) | Soft khlui/ranat + river/village birds |
-     | **Classic Epics, Literature & Chronicles** (e.g., *Khun Chang Khun Phaen*, *Phra Aphai Mani*, *Sam Kok*) | **Option A Pure 2D SVG Code v2.2** OR **Option C True Hybrid 80/20** (Thai Mural / Classic Style) / Option B HD-2D | Royal indigo, crimson & gold leaf, traditional banner card (`T2`/`T3`) | Piphat / dramatic drums & battle/court ambience |
-     | **Ghost Legends, Horror & Dark Folklore** (e.g., *Mae Nak*, *Grimm Dark Tales*, *Krasue*, *Pret*) | **Option C True Hybrid 80/20** OR **Option A Pure 2D SVG Code v2.2** (Dark Ink-Wash / Gothic Moonlight) / Option B HD-2D | Desaturated moonlight slate/teal + candle-amber glow, stark serif (`T4`) | Low eerie drone + night insects/wind/thunder |
-     | **History, Biography & True Stories** | **Option A Pure 2D SVG Code v2.2** OR **Option C True Hybrid 80/20** (Archival / Parchment) / Option B HD-2D | Muted parchment sepia & charcoal, editorial chapter card (`T5`/`T6`) | Subtle acoustic/cello bed + period ambience |
-     | **Mythic Action, Sci-Fi & Modern Drama** | **Option C True Hybrid 80/20** OR **Option A Pure 2D SVG Code v2.2** (High-Contrast Cel-Shaded) / Option B HD-2D | High-contrast teal-amber or neon-dusk, bold modern title card (`T6`) | Cinematic synth/orchestral swells + action SFX |
-     | **Science Narrative Storytelling (`S1`–`S6`)** (Physics, Cosmos, Biology, Mind, Quantum) | **Option A Pure 2D SVG Code v2.2** — Rotate across 6 Art Worlds (`S1`–`S6`) per **`references/science-storytelling.md`** (NEVER reuse one dark-blue AI space/stickman template!) | Topic-matched world palette + `chapter` lower-third + `staging: "dream"` thought-experiment letterbox | Subtle curiosity/ambient bed + real lab/nature/cosmic ambience |
-5. **Deliverables & video format:**
-   - Default deliverable pack: **Full story in `16:9` (`1920×1080` YouTube video)** from ONE `data/partXX.json` + **Native `9:16` (`1080×1920 @ 60fps`) HQ Illustrated Cinema Shorts** by default (`1` dedicated `~50–60s` Short per tale for Anthology/Omnibus packs, or `2–3` peak climax Shorts for a single story; see Step 7 §2B) + **`1280×720` YouTube thumbnail** (only generate full-length `9:16` parts if explicitly requested).
-   - **Subtitles Law:** Narration subtitles are **STRICTLY OFF by default** in **BOTH** full `16:9` long-form videos AND vertical `9:16` Shorts (zero burned-in narration captions unless explicitly requested by the user). Full `16:9` long-form videos use only the opening title card on Part 01 Scene 1 and optional `chapter` lower-thirds; vertical `9:16` Shorts use **ONLY a Shot-1 Hook Banner** that smoothly fades out after the opening hook (`3.6–4.2s`).
-   - **Science Narrative Mode (`references/science-storytelling.md`):** Whenever the topic is science, physics, cosmos, biology, psychology, math, or technology, **MUST read `references/science-storytelling.md`** before scripting or designing visuals (applies the 4-stage cognitive ladder, Fact-Anchored fictional frame story, `S1`–`S6` anti-template art world rotation, and `channel_style_history.json` diversity guard).
+---
 
-### Step 0.5: Unabridged Canonical Script Protocol (When Starting Without Audio)
+## Step 0.5: Unabridged Canonical Script Protocol (When Starting Without Audio)
 
-**NEVER write a full-length story in a single short pass.** A single write naturally compresses a 45-minute epic into ~7,000 chars (~9 minutes). Follow this mandatory protocol:
-1. **Canonical Source Audit First:** Before writing prose, list every canonical act, chapter, character, rebirth/turning point, and dark/crucial beat from the original literature/folklore (use web search if needed to verify canonical details — never guess or invent).
-1B. **Opening Micro-Hook Gate (MANDATORY — STRICT `5–10s` / `80–150` Thai Chars MAX):** The very first paragraph of `script/<story>_script.txt` MUST be strictly **`80–150` non-whitespace Thai chars (`2–3` crisp sentences, `~5–10s`)** following the 3-beat formula (`1 punchy curiosity hook → explicitly name the story → smooth bridge into chronological Act 1`). Verify programmatically that the opening hook paragraph is **`<= 160` non-whitespace Thai chars** during Step 0.5's length check.
-   - **BAD (Do NOT do this — ~600 chars / 45s, unnamed characters, no story title, spoils twist & jarring cut):** `"กลางลานพิธีที่กั้นม่านขาวเจ็ดชั้น กองไฟขนาดมหึมา... กษัตริย์เฒ่า... ฤๅษีแปลกหน้า... โดยไม่รู้ว่าฤๅษีคือพี่ชาย... ย้อนกลับไปสู่จุดเริ่มต้นของเรื่องราวอันแสนเข้มข้น..."`
-   - **GOOD (~135 chars / ~9s — instant curiosity + names the story + smooth bridge straight into Act 1):** `"เพราะเชื่อคำลวงว่าจะกลับเป็นหนุ่ม กษัตริย์ชราจึงยอมกระโดดลงกองไฟด้วยตัวเอง — นี่คือ 'คาวี' วรรณคดีที่เริ่มต้นจากคำสาบานและเลือดเนื้อในป่าลึก เรื่องราวทั้งหมดเปิดฉากขึ้นเมื่อ..."`
-2. **Character-Count Budget Gate:** Thai narration runs at **~750–800 characters/minute** (English ~145–160 words/minute), with zero hard ceiling (sliced into 5-minute chunks):
-   - **1 hour (60 min / 12 chunks)** → **~46,500 non-whitespace Thai characters**
-   - **2 hours (120 min / 24 chunks)** → **~93,000 non-whitespace Thai characters**
-   - **3 hours (180 min / 36 chunks)** → **~140,000 non-whitespace Thai characters**
-   - **4 hours (240 min / 48 chunks)** → **~186,000 non-whitespace Thai characters**
-   *(For shorter fables/short stories, bundle 5–40 canonical tales into a 1–4 hour Thematic Omnibus with clean verbal chapter transitions — never pad a single short tale with filler!)*
-3. **Act-by-Act / Tale-by-Tale Writing (Append Mode):** Write the script in modular **4,500–6,000 char acts or tales** (e.g., 8–10 acts for 1 hr, 16–20 for 2 hr, 24–36+ for 3–4 hr), appending cleanly to `script/<story>_script.txt` with zero markdown headers or stage directions so it is immediately TTS/voiceover-ready. Every act must narrate the concrete actions, dialogue beats, schemes, and raw consequences directly from the source.
-4. **Programmatic Length Check Before Handoff:** Count non-whitespace characters (`chars / 775` for Thai) and report the exact estimated duration to the user. If it falls short of the target duration, expand the under-detailed canonical acts BEFORE handing off for audio recording/TTS.
+1. **Canonical Source Audit:** List every canonical act, character, turning point, and dark/crucial beat first.
+2. **Micro-Hook Check:** Verify opening paragraph is `<= 160` non-whitespace Thai chars (`80–150` target) naming the story clearly.
+3. **Act-by-Act Append Writing:** Write modular 4,500–6,000 char acts appended cleanly to `script/<story>_script.txt` (zero markdown headers/stage directions). Target `~775` non-whitespace Thai chars/min (`1h ≈ 46.5k`, `2h ≈ 93k`, `3h ≈ 140k`, `4h ≈ 186k`). Verify total char count programmatically before handoff.
 
-**If the user already has the audio file:** Proceed directly to Step 1.
+---
 
-### Step 1: Voice-First Gate, Audio Split & One-Time Transcription
+## Step 1: Voice-First Gate, Audio Split & One-Time Transcription
 
-**Voice-First Gate (MANDATORY):** If generating or recording voiceover, **NEVER** call paid per-chunk cloud TTS or voice-cloning APIs (such as Replicate `minimax/speech-02-turbo` or voice cloning that can reach ~100 THB per episode) without quoting the estimated total cost and obtaining explicit user approval first, and **NEVER** silently substitute a wrong-gender or robotic low-quality fallback TTS (such as female `gTTS` when the user expects male narration) without approval. Offer free/user-supplied voiceover first and confirm the approved master audio file BEFORE slicing audio, running Whisper, or building video.
+1. **Voice-First Gate:** Never call paid cloud TTS/voice-cloning without quoting total cost and receiving explicit approval; never silently swap in wrong-gender or robotic fallback TTS. Confirm approved master audio first.
+2. Slice into `300s` chunks (`audio/chunks/part01.m4a` .. `partNN.m4a`) via `ffmpeg`.
+3. Transcribe **once** to `transcripts/parts_compact/partXX.txt` (`start-end|text` local timestamps). Never re-run Whisper if transcripts already exist.
 
-1. Slice the master audio into ~5-minute chunks (`300s`) using `ffmpeg` into `audio/chunks/part01.m4a` .. `partNN.m4a`.
-2. Transcribe **once** and convert to compact part-local text files `transcripts/parts_compact/partXX.txt`, one line per cue with local timestamps (`0` to chunk duration):
-   ```text
-   0-4.3|Narration line one
-   4.3-10.7|Narration line two
-   ```
-3. Never re-run Whisper or re-slice audio if `audio/chunks/` and `transcripts/parts_compact/` already exist.
+---
 
-### Step 2A: Permanent Shared Asset Library Check & Ask-Before-Generating Protocol (When AI Assets Selected)
+## Step 2: Asset Library, Flow 3-Phase Queue & Art Authoring
 
-When the user chooses **AI-generated characters, props, or backgrounds** (**Option B** HD-2D v2 or **Option C** Hybrid), before generating ANY image:
+1. **Shared Library Check (`asset-library/manifest.json`):** Never reuse named lead characters across different stories. Only generic unnamed extras (`extra-*`), neutral props, and common backdrops may be reused. Present Reuse vs. New list before generating.
+2. **If Option B v3 (Flagship HD-2D + Google Flow):**
+   - **Read [`references/flow-hd2d-v3.md`](references/flow-hd2d-v3.md) now.**
+   - Author `flow-queue.json` (Phase 1 `master_char` -> **Human Character Approval Gate** -> Phase 2 `char_poses` -> Phase 3 `bgs`/`inserts`/`cutscenes`).
+   - Hand off `scripts/flow-runner.mjs` (`--test-selectors`, `--dry-run`, `--phase <1|2|3>`, `--resume`, **`--direct --project-per-part --concurrency 2 --video-concurrency 1`** for safe Direct Mode with Agent OFF, `x1`, Thinking `ต่ำ`, Hard-Assert ref chip verification + reuse-by-filename per project, randomized `10–22s` still / `18–32s` video pacing, `2–3 min` cooldown every 15 jobs, muted video ON, and immediate Hard Pause on unusual-activity / 2 consecutive failures!). **NEVER use grid sheets (`_grid.png`) for character poses** — always generate 1 full-resolution image per pose/angle.
+   - Run `scripts/ingest-flow.mjs` to Chroma-Key, Feet-Baseline normalize, update `asset-library/manifest.json`, and generate `qa_assets_sheet.html` for 2-minute Delete-to-Retry screening.
+3. **If Option A (Pure SVG v2.2) or Option C (Hybrid 80/20):**
+   - Copy bundled `templates/` (`engine.js`, `story-config.example.js`, `anim-helpers.js`, `fx.css`, `build-character-rig.mjs`, `build-series.mjs`, `qa-series.mjs`, `mix-soundscape.mjs`, `render-all.ps1`).
+   - Author `assets/characters.svg` (canonical joint coords + `data-scale` compiled via `build-character-rig.mjs`), `engine/backgrounds.js`, and `engine/story-config.js` following `svg-hyperframes-craft`.
 
-1. **Inspect `asset-library/manifest.json` First (STRICT LEAD-CHARACTER RULE):** Scan existing shared assets across `asset-library/chars/generic/`, `asset-library/props/`, and `asset-library/bgs/`.
-   - **NEVER Reuse Main/Named Lead Characters Across Different Stories:** Every new story MUST generate 100% fresh, unique main/named characters (heroes, heroines, kings, queens, parents, villains, deities) — never recycle another story's leads!
-   - **Allowed Reuse ONLY:** Generic unnamed crowd/minor extras (`extra-villager-m1`, `extra-villager-f1`, `extra-elder-m`, `extra-elder-f`, `extra-soldier`, `extra-maid`), neutral props (boat, offering tray, treasure chest, jars, garlands), and common backdrops (palace, river, forest, village house, throne hall).
-2. **Present Reuse vs. New Table & Ask User First:** Before calling any image generator, show the user two clear lists:
-   - **(A) Reused from `asset-library/`:** existing assets that fit directly.
-   - **(B) Missing / Story-Specific Assets to Generate:** only the new cast/props/scenes not yet in the library.
-   Wait for the user's confirmation before generating the missing assets.
-3. **Save Every New Asset Permanently:** Every newly generated character, extra, prop, or background MUST be copied into `asset-library/` and registered in `asset-library/manifest.json` so future stories grow faster and cheaper.
+---
 
-### Step 2B: Copy Bundled Core Engine v2 Templates & Author Art (Option A — Pure 2D SVG Code v2 Default)
+## Step 3: HARD STOP — Pilot Preview Gate (`part01` Only)
 
-Copy the Core Engine v2 bundled templates from this skill's `templates/` directory into the project:
-- **Engine & Styling (`engine/`):** `engine.js`, `story-config.example.js` (copy & customize as `engine/story-config.js`), `anim-helpers.js`, `fx.css`
-- **Build, Rig, QA & Audio Scripts (`scripts/`):** `build-character-rig.mjs`, `build-series.mjs`, `qa-series.mjs`, `mix-soundscape.mjs`, `render-all.ps1`, `render-shorts.ps1`
-- **Vertical Shorts & High-CTR Thumbnail Kits (`templates/`):** `shorts-template/`, `thumbnail-template/`
-
-Then populate story art in the user's chosen mode:
-
-1. **Option A (Primary Recommended Default) — Pure 2D SVG Code v2 (Zero AI Image Generation):**
-   - **MANDATORY:** Read and follow **`svg-hyperframes-craft`** (`SKILL.md`) alongside `hyperframes/references/types/character.md` and `disney-animation-rule-skill`.
-   - **Per-Story Config (`engine/story-config.js`):** Configure title card text/theme (`T1`..`T6`), character `FACE_Y` & `SCALE_MAP`, fixed set-pieces, and palette tokens in `story-config.js` (copied from `story-config.example.js`) so `engine.js` stays 100% generic across stories.
-   - **100% Custom Parametric SVG Rigs v2 (`assets/characters.svg` → `assets/characters.js` via `build-character-rig.mjs`):** Nest `.part-head`, `.part-hair-back` (pivot `160 150`), `.part-arm-l`, and `.part-arm-r` **inside `.part-torso`** centered around `x=160` in `viewBox="0 0 320 480"` with feet at `y=455`. Add `<g class="part-pupils">` for dynamic eye-gaze, optional 2-joint forearms (`<g class="part-forearm-l">` pivot `104 256` inside `.part-arm-l`; `<g class="part-forearm-r">` pivot `216 256` inside `.part-arm-r`), cel-shading overlays (`opacity 0.14–0.22`), and `.part-sabai-tail` secondary motion. Draw **EVERY** character (including children/toddlers/novices) at canonical joint coordinates (`neck y=185`, `shoulders L=(118,220) R=(202,220)`, `waist y=320`, `hips L=(144,345) R=(176,345)`, head width `~84–88px`), and set `data-scale="0.78"` (compiled by `build-character-rig.mjs` into `CharacterRig.SCALE_MAP[cid]`) instead of squishing child rigs downward inside `viewBox`.
-   - **Rich 3-Layer Parallax Procedural SVG Backgrounds (`engine/backgrounds.js`):** Author `l-far`, `l-mid`, and `l-front` foreground edge-framing layers using multi-stop `<linearGradient>`/`<radialGradient>` fills, organic Bézier cave/rock arches, shaded faceted stalactites/crystals, diagonal volumetric light shafts, carved Thai lotus pillar capitals & plinths, and layered water reflections — NEVER bare unfilled triangles, flat single-color rectangles, or colliding solid sun circles behind props.
-   - **4-Zone Anti-Overlap Layout & Smart Single-Actor Auto-Offset:** Never render opaque centerpiece props (`crystal-orb`, altars, etc.) in `frontProp` over the Head-Safe Zone (`y=410..700`). Render focal props in `backProp` behind actors, keep low floor props strictly below knees (`y=830..965`), and when `chars.length === 1` + a portable centerpiece prop is active, auto-offset the actor left (`x=620`) and the prop right (`x=1220–1240`) so they NEVER collide.
-   - **GSAP + SVG Transform-Origin Law (ZERO Bouncing / Teleporting):** NEVER tween `x`, `y`, `scale`, or `rotation` directly on an SVG `<g transform="translate(...)">` (GSAP scales from SVG `(0,0)` causing "เด้งๆ" bounce, and `fromTo({ x, y })` overwrites `translate(...)`, teleporting props like crocodiles to `y=0`!). Always wrap inside a static outer `<g transform="translate(cx, cy)">` and animate only an inner `<g>` at local `(0,0)` with `transformOrigin: "50% 50%"`; rigid pedestals/orbs animate opacity-only `.prop-glow` breathing (`0.28 ↔ 0.76`).
-   - **Hero Creatures & Transformations (NEVER Skip Details):** Whenever narration features a signature creature or transformation (crocodiles, nagas, horses, yakshas, birds, beast↔human shifts), draw full-anatomy hero-scale SVG creatures (`50–70%` width, `y=520..880`) with shaded scales, legs/claws, sculpted head, articulated `.prop-jaw`, glowing eyes, signature traits (e.g., diamond fangs), and explicit before-and-after transformation scenes — NEVER a tiny flat strip at the bottom edge.
-   - **100% Offline Local GSAP (`assets/gsap.min.js`):** Always bundle and load local `assets/gsap.min.js` (never `cdn.jsdelivr.net`) and preserve all v2 scene fields (`mood`, `staging`, `beats`, `lighting`, `grade`, `focus`, `facing`, `actionType`, `shot`, `transition`, `theme`) in `build-series.mjs`.
-2. **Option B (Optional AI Mode) — Cute 2D Cartoon AI Cutouts + Painterly 16:9 AI Backgrounds (Only When Explicitly Requested):**
-   - **Cartoon Proportions (CRITICAL):** Prompt all characters in cohesive **~2.5–3 heads tall cute stylized 2D Thai/folklore cartoon proportions** with bold dark ink outlines and full head-to-bare-feet margins — NEVER tall photorealistic (~6–7 heads) standees, which look stiff and comical like falling cardboard when tilted or animated.
-   - **Multi-Pose Hero Action Cutouts:** Alongside each lead's base idle sprite (`<charId>.png`), generate key narrative action/emotion poses (`<charId>_<pose>.png`, e.g., `_cast-net`, `_angry`, `_wai-plead`, `_sad`, `_scheming`) in the exact same style, palette, and cutout framing so characters visibly act out story beats instead of standing statically.
-   - **Dual Chroma-Key Isolation:** Use `#00FF00` bright green background (zero green on clothes/skin) for characters and non-green props; use **`#FF00FF` bright magenta background** (zero pink/purple on subject) for green foliage trees, garlands, or green birds.
-   - **Cutout Normalization (`asset-library/tools/cutout.mjs`):** Run `node ../asset-library/tools/cutout.mjs <raw> <out.png> --mode adult|child|prop` (auto flood-fill + interior arm/leaf pocket removal + 1px erosion + green/magenta despill; locks adult feet at `y=910` `790px` tall and child at `630px` inside `640×960`). Always verify on an alternating dark/light contact sheet before accepting!
-   - **Crouch-Bow Animation:** Never tilt tall/flat cutouts far sideways (`rotation: 14` looks like falling cardboard). Use gentle squash-crouch bows (`scaleY: 0.87, scaleX: 1.05, y: 10, rotation: 3.0`) anchored at feet `svgOrigin: "160 455"`, and skip `.rig-root` `applyMood` eyebrows on `.is-sprite` cutouts.
-   - **Painterly 16:9 Backgrounds + Crowds:** Keep foreground lower-center open for actors; render wing `crowd` layers (`villagers`, `courtiers`, `soldiers`, etc.) using depth-scaled `extra-*.png` cutouts from `asset-library/chars/generic/` so background extras match the leads seamlessly.
-3. **Option C (True Hybrid 80/20 Recommended) — Articulated SVG Rigs v2.2 + Painted 16:9 AI BGs + Key-Art Action Cutscenes:**
-   - **80/20 Quota-Safe Asset Budget:** For a 60–120 min film / multi-tale omnibus, budget **~10–15 reusable painted 16:9 AI backdrops** (`assets/bgs/<id>.jpg`), **~8–15 transparent PNG signature props** (`assets/props/prop-<id>.png`), and **~10–20 full-bleed 16:9 painted Key-Art Action Cutscenes** (`assets/cutscenes/<id>.jpg`, strictly 1–3 iconic peak or complex action moments per tale such as horseback chases, climbs, transformations, or grand reveals). Cap concurrent `image-generator` subagents at **3–4 per batch** to avoid HTTP 503 bursts and quota spikes — never default to 50/50 (40–60+ cutscenes) on long videos without explicit user warning.
-   - **Articulated SVG Cast + Grounded Motion:** Author all speaking/acting characters as articulated SVG Rigs v2.2 (`assets/characters.svg` → `assets/characters.js`) palette-harmonized to the painted backdrops, using grounded low-bounce choreography (`walkCycle` `bounce: 2.2`, `laugh-bounce`/`celebrate` `y: -1.5`, serene `idleLife`) so characters act naturally without rubbery bouncing.
-   - **`BG.build(bg, rand, pfx, cutsceneId)` & `cutscene` Contract:** `engine.js` passes `s.cutscene` as the 4th argument to `BG.build` and automatically forces `shot = "wide"` whenever `s.cutscene` is set so painted Key-Art CGs stay razor-sharp (zero accidental Auto-DOF blur). Pair `cutscene` scenes with `char: []` + slow Ken Burns `cam` (`zoom-in`/`zoom-out`/`pan-*`) + atmospheric `fx` (`mist`, `fireflies`, `snow`, `candle`, `vignette`).
-   - **Real Local Asset Copy (`build-series.mjs`):** `templates/build-series.mjs` automatically copies only the `assets/bgs/`, `assets/cutscenes/`, and `assets/props/` files referenced by each part into `build/partXX/assets/` (real local files, zero junctions/403).
-
-### Step 2C: HD-2D Cinema Diorama v2 — Three.js Stage, Lighting & Depth Layering Rules (Option B — Optional AI Mode)
-
-Follow these battle-tested rendering and choreography rules whenever using the **HD-2D v2 (`engine-hd2d/`)** hybrid 2D+3D pipeline:
-1. **HD-2D Over Procedural Pure-3D:** Never build procedural/low-poly pure-3D characters from scratch when studio-grade rigged `.glb` assets are absent — they look plastic and take many rework cycles. Use **HD-2D v2 (`engine-hd2d/`)**: multi-pose cute 2D AI cutouts + painterly 16:9 AI cyclorama backdrops inside a Three.js 3D stage.
-2. **Preserve Painted Colors (`NoToneMapping` + `SRGBColorSpace`) + Standee Lighting Harmonization & Subtle `FogExp2`:** Set `renderer.outputColorSpace = THREE.SRGBColorSpace`, `renderer.toneMapping = THREE.NoToneMapping`, and render 2D cutouts and backdrops with `MeshBasicMaterial`. Never apply `ACESFilmicToneMapping` or harsh colored 3D lights onto painted 2D art (it washes out storybook gouache colors). Instead, apply subtle **standee lighting harmonization** (per-scene `lighting` color tint on standee material `.color` so characters sit naturally in night/sunset/firelight scenes) plus subtle depth-matched **`THREE.FogExp2`** and **procedural soft sprite particles** (radial-gradient canvas textures for fireflies, petals, dust motes, and rain — never raw square `PointsMaterial` pixels). Use directional light + `ShadowMaterial` floor + `customDepthMaterial` strictly to cast real 3D alpha-cutout shadows.
-3. **Config-Driven `STORY.props` / `crowds`, `fgProps` Framing & `transition: "dip"`:** Keep `engine-hd2d/src/hd2d.js` 100% generic — drive all prop dimensions, crowd formations, and Title Card themes (`T1`..`T6`) from per-story `STORY.props` and `STORY.crowds` config (zero hardcoded story titles or props). Use **`fgProps`** (foreground edge framing props placed closer to the camera along left/right edges) to add parallax depth without obstructing actors, and use **`transition: "dip"`** (crisp Dip-to-Black) on world-to-world cuts so backdrops never ghost-blend across locations.
-4. **Zero Transparent Z-Fighting (`>= 0.20m` Z-Gap + Deterministic `renderOrder`):** Never place a foreground prop (e.g., boat, table, parapet) and a character at the exact same `Z` depth — identical `Z` causes WebGL depth-buffer Z-fighting where prop wood/stripes bleed transparently through clothing. Always separate foreground occluders by at least `0.20m` (e.g., `boat-river` at `z = 0.82`, aboard actors at `z = 0.60`) and assign deterministic `mesh.renderOrder = Math.round((z + 10) * 100)` (`disc.renderOrder = 1`) on all crowds, actors, and props.
-5. **Prop Containment Clipping & Water Shadows (`onBoat` / Behind Furniture):** Enable `renderer.localClippingEnabled = true`. For actors standing inside a 2D cutout vessel or behind a foreground barrier (`onBoat: true`):
-   - Clip lower legs below the hull/keel waterline using a world-space clipping plane (`new THREE.Plane(new THREE.Vector3(0, 1, 0), -(keelY + rockY))`) so feet and calves never protrude beneath transparent PNG bottom margins.
-   - Disable ground shadow ovals (`standee.disc.visible = false`) and `standee.mesh.castShadow = false` so dark oval foot shadows never float on top of water.
-   - Reset `disc.visible = true`, `castShadow = true`, and `clippingPlanes = null` whenever an actor is grounded normally.
-   - Size multi-character vessels generously (`boat-river` `h: 1.85` -> `w ≈ 2.47m`) so 2-character boat scenes fit inside the hull without overflowing bow or stern.
-6. **Calm, Context-Synced Camera & Action Beats (No Erratic Cuts, No Mouth-Flapping):** Sync every pose swap (`actions`) and camera glide (`camTrack`, smooth easing `glide: 1.45s`) directly to exact Whisper transcript cue timestamps. Hold shots calmly (`8–20s`) with slow 3D parallax — never rapid-cut every 1–3 seconds out of context, and never animate synthetic mouth-flapping loops (2D, HD-2D, or 3D).
-7. **100% Offline Three.js, Texture-Preload Gate (`texturesReady`) & Deterministic HyperFrames Runtime:** Copy BOTH `three.module.js` and `three.core.js` (plus local `gsap.min.js`) into `build/<part>/assets/lib/` and map `"three"` via `<script type="importmap">` (never load from CDN, and never omit `three.core.js`). Keep `cyclorama.visible = false` until `bgTex` binds, guard `renderAt(rawT, force)` with `if (!texturesReady) return;` (storing `latestRequestedT`), and force-remount (`texturesReady = true; activeSceneIdx = -1; lastRenderedT = -999; renderAt(latestRequestedT, true);`) inside `window.__hf.buildReady["hd2d"]` after `Promise.all` resolves so early `hf-seek` events never lock Scene 0 on a blank white cyclorama with zero characters. Seek deterministically via `hf-seek` + a paused `gsap.timeline` on `window.__timelines["main"]`, and never use `requestAnimationFrame`.
-8. **Cyclorama Bounds & Full-Body Camera Frustum Safety (Zero Black Bottom Edge / Zero Head Clipping):** Size and vertically center the curved cyclorama backdrop generously (`R=20, H=14.8, theta=1.56, y=1.15` spanning `y = -6.25m .. +8.55m` at `z = -6.8`) so the bottom/side edges of the cylinder NEVER appear as a curved black bar in any camera shot. Keep `focus-char` (`zDist >= 3.9–4.4`, `lookAt.y >= 1.22`) and `focus-prop` (`zDist >= 4.35`, `lookAt.y >= 1.12`) framed so tall crowned actors (`2.25m`) keep full head-to-feet clearance inside the viewport — NEVER pitch steeply downward onto low props (`lookAt.y = 0.35`) which both exposes the black floor void and decapitates nearby actors' heads. Clamp `camPos.z` to `[3.8, 8.2]` and `lookAt.y >= 1.05`.
-9. **Title-Card Separation & Perspective-Matched Backdrops:**
-   - **Title Card Scene = Pure Scenery Only (`cast: []`, no `crowd`):** Keep the opening title-card scene strictly scenic (~5–7s, ending right before the first character is introduced) so the title banner fades cleanly away BEFORE any lead character enters — never let a character's crown/head collide with the title banner.
-   - **Match BG Perspective to Grounded Actors (No Characters on Aerial Panoramas):** Never place standing actors or `crowd` on high-angle/aerial establishing backdrops (such as `ayutthaya-palace`, where figures end up standing on castle walls or floating on rivers). Reserve aerial panoramas strictly for character-free establishing shots (`cast: []`, no `crowd`), and place standing cast/crowds ONLY on ground-level open-floor backdrops (`court-hall`, `samon-pavilion`, `yaksha-palace`, `noble-chamber`, `teak-house`, `suphan-village-day`, `rice-field`, `wat-temple`, `riverside`, `twilight-village`, `night-house`, `deep-forest-night`, `sky-polo-arena`).
-
-### Step 3: HARD STOP — 2-Minute Pilot Preview Gate (Mandatory Before Part 02+)
-
-**HARD STOP GATE: NEVER author `part02.json` .. `partNN.json` before completing this gate.**
-
-1. Author **ONLY** `data/part01.json` (or a 2-minute pilot) and run `node scripts/build-series.mjs 01`.
-2. **Windows Studio Asset Rule:** `build-series.mjs` MUST copy `assets/` as a **real local directory** inside each `build/partXX/assets/`. NEVER use `mklink /J` junctions or `mklink /D` symlinks — HyperFrames Studio rejects realpaths resolving outside the project root with `403 Forbidden`.
-3. **Mandatory Part 01 Pilot Visual Self-Check (6–8 Key Frames):** Before handing the Studio link to the user, run `node .agents/skills/hyperframes/scripts/plugin-cli.mjs snapshot build/part01 --at <6-8 key timestamps> --json` (covering Title Card, Scenic Reveal, Hero+Prop, Multi-Char, Action/Creature, Final Beat), inspect `contact-sheet.jpg` ONCE with `read_file`, and fix any prop overlap, SVG pivot bounce, or teleporting prop BEFORE showing Studio to the user.
-4. **Start HyperFrames Studio live right now** as a background daemon and hand the user the clickable preview URL (`http://localhost:3007/#project/part01`):
+1. Author **ONLY** `data/part01.json` and build it (`node engine-hd2d/scripts/build-hd2d.mjs . part01` or `node scripts/build-series.mjs 01`).
+2. Run `node scripts/qa-series.mjs --part 01` (0 Chrome) to catch any structural/asset errors first.
+3. Start live HyperFrames Studio as a background daemon and hand the user `http://localhost:3007/#project/part01`:
    ```powershell
    node .agents/skills/hyperframes/scripts/plugin-cli.mjs preview build/part01 --foreground --no-open --port 3007
    ```
-   *(Or `npx hyperframes preview build/part01 --foreground --port 3007` if installed globally/locally.)*
-5. **STOP and wait** for the user to watch Part 01 and explicitly approve the rigs, emotions, pacing, and backgrounds before authoring Parts 02..NN.
+4. **STOP and wait** for explicit user approval before authoring Parts `02..NN`.
 
-### Step 4: Single-Session Data-Driven JSON Authoring
+---
 
-Author `data/part01.json` .. `data/partNN.json` **directly in the main session** in parallel batches of 3–4 files (read 3–4 `partXX.txt` files in parallel → write 3–4 `data/partXX.json` files in parallel).
+## Step 4: Single-Session Compact JSON Authoring (`data/part01.json`..`partNN.json`)
 
-**Scene JSON Contract (`data/partXX.json`):**
-```json
-{
-  "dur": 300,
-  "scenes": [
-    {
-      "start": 0,
-      "end": 14.5,
-      "bg": "village-day",
-      "char": ["char-hero", "char-heroine", "char-rival"],
-      "pose": ["talk", "wai", "enter-right"],
-      "enterAt": [0, 0, 5.2],
-      "mood": ["happy", "love", "angry"],
-      "facing": [1, -1, -1],
-      "focus": 0,
-      "actionType": "plead",
-      "shot": "medium",
-      "transition": "dip",
-      "lighting": "warm",
-      "grade": "warm",
-      "theme": "T2",
-      "crowd": "villagers",
-      "prop": "offering-tray",
-      "staging": "courtship",
-      "fx": ["fade-in", "fireflies", "vignette"],
-      "cam": "zoom-in",
-      "beats": [
-        { "at": 6.0, "char": 1, "mood": "shock", "action": "recoil", "gaze": "right", "fx": "shake" }
-      ]
-    }
-  ]
-}
-```
+- Author all parts directly in the main session in parallel batches of 3–4 files (never spawn episode subagents).
+- **For Option B v3:** Follow Context Routing, Studio-Grade 4–6s Pacing, and Compact JSON Schema (`shot`, `transition`, `beats[].macro`, `insert`, `videoCutscene`) in [`references/flow-hd2d-v3.md`](references/flow-hd2d-v3.md).
+- **For Option A / C:** Aim for 22–28 scenes per 5-minute part (`<= 20s`/scene), unlimited cast, exact `enterAt`, contextual `mood` (zero mouth-flapping), and v2 fields (`beats`, `lighting`, `grade`, `focus`, `facing`, `shot`, `transition`, `cutscene`).
 
-**Optional v2 Scene Fields & Expanded Enums (Backwards-Compatible with v1):**
-- **`beats`:** `[{ at, char, mood?, action?, gaze?, fx? }]` — mid-scene acting beats (especially for `10s+` scenes) so actors shift emotion, perform an action, change `.part-pupils` gaze, or trigger an accent FX without cutting the scene.
-- **`lighting`:** `"day" | "warm" | "sunset" | "night" | "firelight" | "underwater" | "storm"` — harmonizes SVG character & prop tinting with the backdrop's light.
-- **`grade`:** `"none" | "warm" | "cold-night" | "crimson-danger" | "dream-sepia" | "mystic-teal"` — subtle atmospheric color-grade pass.
-- **`focus`:** character index (`0..n-1`) for speaker emphasis & automatic partner eye-gaze lock.
-- **`facing`:** array of `1 | -1` matching `char` length to explicitly override horizontal facing direction.
-- **`actionType`:** optional narrative action specifier paired with action poses.
-- **`shot`:** `"wide" | "medium" | "closeup"` (cap `closeup` at `<= 2` characters so faces/crowns never crowd or clip).
-- **`transition`:** `"crossfade" | "dip" | "cut" | "dream-dissolve"` (`crossfade` uses `0.4s` overlap; `cut` and `dip` use `0s` overlap so different worlds never ghost-blend).
-- **`theme`:** `"T1" | "T2" | "T3" | "T4" | "T5" | "T6"` — selects story-matched Title Card theme styling.
-- **`cutscene`:** optional string ID (`assets/cutscenes/<id>.jpg` or `.png`) for Option C Hybrid full-bleed painted Key-Art Action Cutscene scenes (use with `char: []`; `engine.js` passes `s.cutscene` to `BG.build` and forces `shot: "wide"` so painted CG stays razor-sharp).
-- **Expanded `pose`:** core poses (`idle-breathing`, `talk`, `walk-left`, `walk-right`, `enter-left`, `enter-right`, `kneel-bow`, `action`, etc.) **+ `wai`, `sit`, `cry`, `laugh`, `shock`, `run`, `sleep`**.
-- **Expanded `cam`:** core moves (`static`, `zoom-in`, `zoom-out`, `pan-left`, `pan-right`) **+ `tilt-up`, `tilt-down`**.
-- **Expanded `fx`:** core FX (`fade-in`, `fade-out`, `vignette`, `petals`, `rain`, `mist`, `fog`, `candle`, `flash`, `shake`, `title-card`) **+ `fireflies`, `dust-motes`, `snow`, `speedlines`**.
+---
 
-**Required Scene Authoring Rules:**
-- **Granularity:** Aim for **22–28 crisp scenes per 5-minute part** (`avg ~10–13s` each, cap every scene at `<= 20s`). Cut cleanly on every narrated beat, action shift, location change, or beast↔human transformation so visuals stay tightly synced and never stagnate.
-- **Unlimited Cast:** Never artificially cap characters at 2 or 4. Include every named character present in the narration; `engine.js` automatically spaces 1–7 characters in a wide row and 8+ characters into a 2-row depth layout.
-- **Exact `enterAt` Sync:** Whenever a character is mentioned mid-scene, set `enterAt[k]` to the exact relative seconds (`cueTime - scene.start`). `anim-helpers.js` hides late entrants with `gsap.set(..., { opacity: 0 })` outside the timeline so they never flash visible at `t=0`.
-- **Contextual Emotions (No Constant Mouth-Flapping):** Use `mood` (`calm`, `happy`, `love`, `sad`, `angry`, `shock`, `smirk`, `stern`) for eyebrows, mouth shape, blush, teardrops, or sweat drops. Do **NOT** add continuous talking mouth-flap loops.
-- **Delicate / Iconic Scenes:** Use reusable `staging` + `prop` combinations:
-  - Courtship: `"staging": "courtship"` + warm glow prop (brings pair closer `[760, 1160]`, tender lean-in, `love` mood).
-  - Intimate / bridal chamber (tasteful, YouTube-safe): `"staging": "intimate"` + `"prop": "bridal-bed"` (pair moves into embrace, silk bed curtains sweep closed, oil lamp dims).
-  - Rituals / trials / battles: use dedicated animated set-piece props (`.prop-flame`, `.prop-wisp`, `.prop-spark`, etc.).
-- **Walk & Tween Safety:** Clamp walk travel distance by cast size (`engine.js` enforces `maxD`) so characters never collide; start `kneel-bow` after `reveal` finishes (`t0 + 0.75s`) when `enterAt > 0`.
+## Step 5: Deterministic Build & Zero-Chrome QA Gate
 
-### Step 5: Deterministic Build & Fast Zero-Chrome QA Gate
-
-Run the builder and the unified zero-Chrome QA gate:
 ```powershell
-node scripts/build-series.mjs all
-node scripts/qa-series.mjs --all --check-rig --check-meta --check-shorts
+# Option B v3 (HD-2D):
+node engine-hd2d\scripts\build-hd2d.mjs . all --fps 60
+node scripts\qa-series.mjs --all --check-flow --check-meta
+
+# Option A / C (SVG / Hybrid):
+node scripts\build-series.mjs all
+node scripts\qa-series.mjs --all --check-rig --check-meta --check-shorts
 ```
-`qa-series.mjs` runs programmatically in **<2 seconds** with **0 Chrome instances** and **0 vision tokens**, verifying:
-1. `node --check` syntax passes on every `build/partXX/{data,engine,backgrounds,story-config}.js` and zero CDN URLs (`cdn.jsdelivr.net`, etc.) leak into builds.
-2. Zero timestamp gaps (`|scene[i].start - scene[i-1].end| <= 0.05`), final `end === dur`, valid `beats[].at` within scene bounds, and visual monotony warnings (`> 3` consecutive identical `bg + shot + cam`).
-3. Every `char`, `bg`, `crowd`, `prop`, `pose`, `fx`, `cam`, `mood`, `lighting`, `grade`, `shot`, `transition`, `theme` ID is valid, `enterAt.length === char.length`, and `closeup` never exceeds 2 characters.
-4. `--check-rig`: verifies canonical SVG rig joint coordinates (catching squished child rigs with `y > 270` instead of `data-scale`).
-5. `--check-meta`: verifies `YOUTUBE_METADATA.md` has every YouTube/Short title `<= 95` UTF-16 chars (counting Thai vowels/tone marks) and Facebook descriptions contain zero `00:00` chapter dumps.
-6. `--check-shorts` (and optional `--check-audio`): verifies `build/shortXX/` structure and every `build/partXX/assets/audio/partXX.m4a` exists.
+`qa-series.mjs` enforces syntax, zero CDN, timestamp continuity, `ACTION_MACROS` validity, on-disk `pose`/`insert`/`videoCutscene` checks (with `idle` fallback warning), `> 6s` static pacing warnings, `flow-queue.json` I2V/tier rules, SVG rig geometry, and `YOUTUBE_METADATA.md` limits in `< 2s` with **0 Chrome**.
 
-### Step 6: 0-Token Offline Sequential Rendering & Broadcast Audio Mastering
+---
 
-NEVER render all parts inline inside the AI conversation. Give the user the offline script command:
+## Step 6: 0-Token Offline Sequential Rendering & Broadcast Audio Mastering
+
+Never render all parts inline inside the AI chat. Hand off the offline PowerShell command:
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\render-all.ps1 -StartPart 1 -EndPart 9 -Concat -MasterAudio
+powershell -ExecutionPolicy Bypass -File scripts\render-all.ps1 -StartPart 1 -EndPart 12 -Concat -MasterAudio
 ```
-- **`-MasterAudio` (Recommended):** Runs broadcast voice mastering (`-14 LUFS` integrated loudness normalization via FFmpeg / `mix-soundscape.mjs`) so every episode has consistent, clean YouTube loudness.
-- **Optional `-Theme <theme>` & `-AudioLib <path>` Auto-Ducking Soundscape:** Passes real, royalty-free BGM & scene-synced environmental ambience from `assets/audio-library/` into `scripts/mix-soundscape.mjs`, which applies FFmpeg `sidechaincompress` auto-ducking under the narrator voice. **STRICT RULE:** Strictly real recorded/royalty-free audio files ONLY — **zero synthetic SFX** (never `anoisesrc`, `sine`, or procedural noise generators).
-- `render-all.ps1` auto-detects FFmpeg & HyperFrames CLI, renders **one part at a time** with `--low-memory-mode --quality looks` (safe for 16 GB RAM laptops), skips already-rendered MP4s for instant resume, writes a **UTF-8 without BOM** `concat.txt`, and concatenates via `ffmpeg -f concat -safe 0 -i concat.txt -c copy`.
-- **Offline Shorts Render:** Default **HQ Illustrated Cinema Shorts** render offline via FFmpeg (`1080×1920 @ 60fps`, `zoompan` + `xfade`, `-14 LUFS`, see Step 7 §2B). When using Optional SVG/Kinetic-Subtitle Mode, deliver `scripts/render-shorts.ps1` to batch-render approved `build/short01`..`build/shortNN` compositions offline at `1080×1920` (with optional `-MasterAudio`).
+- Automatically detects 60fps from `hyperframes.json` and splices any `videoCutscene` entries via `scripts/splice-cutscenes.mjs` (1080p60 muted overlay + `0.75x–1.15x` speed clamp + alpha fade, zero audio drift).
+- **Colab GPU Cinema Fast-Path (Recommended for Laptop Users / Full-Frame `cast: []` Projects):** Run `node scripts\pack-colab.mjs --project <dir>` to generate `project.zip` + `render_colab.ipynb` (1-Pass PyTorch CUDA + NVIDIA `h264_nvenc` at `~85fps` on free Colab T4 — ~3.5 min per 5-min 1080p60 part, supporting both `hybrid-i2v` and `all-i2v` with live progress, Auto-Resume, and 0.000s audio drift).
+- `-MasterAudio` masters voiceover to `-14 LUFS` via `scripts/mix-soundscape.mjs` (optional `-Theme` / `-AudioLib` using real royalty-free files only — zero synthetic SFX).
 
-### Step 7: YouTube YPP Uniqueness, Soundscape & Publishing Package
+---
 
-Produce a unique, YPP-compliant, ready-to-paste publishing pack for every story:
-1. **YouTube YPP Anti-Inauthentic Uniqueness & Soundscape Checklist:**
-   - **Avoid "Mass-Produced Template" Flags (YPP Inauthentic Content Policy):** YouTube evaluates channels at the **channel level**. Never ship every story with the exact same visual theme, framing, and silent narration bed. Give each story its own **Theme Pack** (story-matched art direction, color mood, custom title-card styling, and unique thumbnail composition).
-   - **Reuse Generic, Create Signature:** Reuse neutral extras (`extra-*`), common props, and everyday backdrops from `asset-library/`, **but ALWAYS author unique main characters, hero action poses, signature story props, and 2–3 iconic climax backdrops per story**.
-   - **Offline BGM & SFX Soundscape (0 AI Tokens):** Layer subtle mood-matched royalty-free BGM + environmental SFX (water, wind, rain, fire, birds, drums) under the voiceover via FFmpeg offline so episodes feel handcrafted instead of bare automated TTS.
-   - **Human Editorial Value & Compliance:** Optionally add a brief 15–30s factual origin/literary context **outro ONLY** (NEVER at the opening `0:00` — keep `0:00` strictly a fast Cold-Open Hook!) to strengthen editorial authenticity. Stylized cartoon/folklore animation does **not** require YouTube's realistic synthetic-media disclosure toggle (reserved for realistic deepfakes/fake real-world footage); keep dark canonical events visually tasteful/symbolic for Advertiser-Friendly eligibility.
-2. **High-CTR Click-Magnet Thumbnail (`1280×720` PNG) via Reusable `templates/thumbnail-template/`:**
-   - **GIGANTIC Mobile-First Billboard Typography (`110–145px` Line 1, `78–96px` Line 2 on `1280×720`):** Text MUST be huge, extra-bold (`font-weight: 900`), and ultra-high-contrast (vibrant gold `#FFE44D` / stark white `#FFFFFF` / blazing crimson accent pill) with thick dark stroke (`stroke-width: 20–24px`) and crisp dark drop shadow so it pops instantly even when shrunk to a tiny `160px`-wide phone feed thumbnail.
-   - **2–4 Explosive Words Per Line (`<= 12–16` Thai chars/line — ZERO Clutter Pills):** NEVER waste space on tiny generic metadata pills (like `"93 นาที เต็มเรื่อง • ไม่ตัดทอน"`) or merely repeat the plain story title (which is already in the YouTube video title!). Distill the single most shocking betrayal, twist, or conflict directly from the story into 2 ultra-punchy curiosity lines (e.g., `"เผาหัวใจทิ้ง!"` / `"หลอกโดดกองไฟ"`, `"ตัดส้นเท้า!"` / `"กริมม์ต้นฉบับโหด"`).
-   - **Extreme Close-Up Emotion & Zero Dead Dark Space (`65–80%` Frame Height):** Copy `templates/thumbnail-template/` and choose one of its **3 High-CTR layouts** (`versus-split`, `hero-closeup`, or `mystery-reveal`), filling `65–80%` of the frame height with huge expressive close-up face(s) (`shock`, `angry`, `smirk`, `sad` with bright rim-light separation & strong foreground-vs-background contrast) or an unmistakable peak-conflict visual — NEVER tiny characters pushed to corners with a dark empty void in the middle.
-   - **Bottom-Right Timestamp Safe Zone:** Keep `x > 1060, y > 610` clear of key text and faces so YouTube's black duration badge (`1:33:29`) never overlaps the hook.
-   - **Pure SVG / Hybrid Composition + Mandatory Visual Self-Check Gate:** For Option A, compose directly from Pure 2D SVG characters/props + local `NotoSerifThai.ttf` via headless HyperFrames snapshot. For Option C (Hybrid Thumbnail), drop in a clean **text-free** AI-painted 16:9 background behind the template's real Thai typography overlay (never let an image generator render Thai text directly; no garish colored neon halos). **ALWAYS inspect the rendered `1280×720` PNG with `read_file`** and verify it passes the **1-second mobile scroll-stop test** (gigantic readable text, intense emotion/conflict, zero clipped Thai vowels/tone marks, zero dead space) BEFORE delivering or uploading.
-2B. **High-Retention Native `9:16` Shorts (`1080×1920`):**
+## Step 7: Publishing Pack (Thumbnail, HQ Shorts, Metadata & Roadmap)
 
-#### Default Shorts Mode — HQ Illustrated Cinema Shorts (1080×1920, 60fps, No Subtitles)
-   - **Context-Driven Bespoke `9:16` Artwork (Dynamic Scene Count):** Generate bespoke vertical `9:16` illustrations tailored specifically to the actual narrated events, settings, and emotional tone of each story. **NEVER fix a rigid scene count** (e.g., do NOT force 6 scenes for every story — cut and transition artwork naturally whenever the action, location, or emotional beat changes). Every generated illustration MUST be strictly **text-free and watermark-free**.
-   - **Anti-Template Visual Identity:** Every story MUST have its own distinct art style, color palette, and bespoke **Shot-1 Hook Banner** design — never reuse or clone the same template across stories.
-   - **Shot-1 Hook Banner ONLY (No Subtitles):** Keep narration subtitles **STRICTLY OFF** (zero burned-in captions unless explicitly requested by the user). Show **ONLY** a 2-line Thai Hook Banner on Shot 1 inside YouTube's `2:3` Shorts grid safe area (`y = 210..455`, rendered with local `NotoSerifThai.ttf` as a transparent PNG overlay) that fades out smoothly at **`3.6–4.2s`**.
-   - **Clean Full-Bleed `60fps` FFmpeg Render:** Render natively at **`1080×1920 @ 60fps`** using FFmpeg `zoompan` (alternating Ken Burns directions across scenes: `zoom-in`, `zoom-out`, `pan-left`, `pan-right`), connect scenes via `xfade` (`fade` / `fadeblack`, `0.45s`), and apply ONLY a subtle soft vignette (`vignette=PI/4.8`) — **NEVER draw hard black bars (`drawbox`) over the artwork**. Mix with Shorts narration mastered to **`-14 LUFS`**.
-   - **Anthology / Omnibus Scaling:** When producing a multi-story Anthology / Omnibus, create **1 dedicated HQ Illustrated Short per story** (`~50–60s` each, following the 4-beat retention structure: Hook → Stakes Setup → Escalation & Twist → Cliffhanger + CTA) instead of capping the entire project at `2–3` clips. *(For a single standalone long story, curate `2–3` peak climax/plot-twist Shorts.)*
-   - **Visual QA Contact Sheet Gate (MANDATORY):** Before delivering any rendered Shorts MP4, extract frames from Shot 1 and key scenes into a **Visual QA contact sheet** and visually inspect it to verify that Thai banner text never clips outside safe bounds, never covers faces or focal subjects, and all artwork is free of visual defects or stray text.
-
-#### Universal Shorts Audio & Anti-Crop Rules (Applies to All Modes)
-   - **Short Audio Source Rule (NEVER generate replacement `edge-tts` voices!):**
-     - **If the user supplies dedicated Short audio(s):** Use those Short audio files directly (when drafting dedicated Short scripts for the user to voice, follow the 4-beat viral retention structure: `0–2s` Shock/Pattern-Interrupt Hook → `2–8s` Fast Stakes Setup → Escalation & Twist → Cliffhanger + Comment-Bait CTA; `~50–60s` for Default HQ Illustrated Shorts or `28–45s` for Optional SVG Shorts).
-     - **If the user supplies ONLY the long-story audio:** Slice peak climax/turning-point segments from the long narration audio (`1` segment per tale for Anthology/Omnibus, or `2–3` peak climax scenes for a single story) and build native `1080×1920` Shorts from them.
-   - **Clean Audio — NO Synthetic Procedural SFX:** Keep narration clean by default (mastered to `-14 LUFS`). **NEVER synthesize fake SFX with Python/FFmpeg noise/sine generators** (they sound messy and artificial). Only layer real recorded/royalty-free audio files via `mix-soundscape.mjs` + `assets/audio-library/`.
-   - **NO Lazy `16:9` FFmpeg Center-Crop:** NEVER generate Shorts by running `ffmpeg -vf crop=ih*9/16:ih` on the slow `16:9` bedtime video.
-
-#### Optional Mode — SVG / Kinetic-Subtitle Shorts (HyperFrames `templates/shorts-template/`, Opt-In Only)
-   - *Use this alternative mode ONLY when the user explicitly requests articulated SVG HyperFrames Shorts (`templates/shorts-template/` + `render-shorts.ps1`) and/or burned-in kinetic subtitles instead of the Default HQ Illustrated Cinema Shorts mode.*
-   - **Preview-First Gate (Optional HyperFrames Mode):** Launch live **HyperFrames Studio Preview** for the Short and get user approval BEFORE rendering MP4 via `scripts/render-shorts.ps1`.
-   - **Single-Story Climax Cadence (`2–3 Shorts`, `28–45s` each):** For single standalone stories in this optional mode, curate `2–3` explosive climax/plot-twist scenes instead of padding generic filler clips *(for multi-tale Anthology/Omnibus packs, `1` Short per tale still applies when desired)*.
-   - **Dedicated Native `1080×1920` HyperFrames Compositions (`build/short01`..`build/shortNN`, Reusing `templates/shorts-template/` + `render-shorts.ps1`):**
-     - **Anti-Template Originality Law (Reuse Plumbing ONLY — NEVER Clone Visual Identity!):** Reuse `templates/shorts-template/` (`shorts-engine.js` deterministic timeline/seek runtime + `render-shorts.ps1`) to save tokens, **but NEVER ship cookie-cutter Shorts that share the same opening, banner, or colors (YouTube YPP Ban Risk!):**
-        1. **NEVER open every Short with `split-vs`!** Rotate creative openings (`world-pan`, `hero-reveal`, `extreme-closeup`, `prop-hero`, `medium` two-shot in the real painted story world); reserve `split-vs` sparingly (<= 1 in 5 Shorts, with custom story `palette`).
-        2. **Bespoke `hookStyle`, `palette`, CTA & Atmosphere FX per story:** Pick story-matched `hookStyle` (`"ghost-mist"`, `"cinematic-serif"`, `"parchment-plaque"`, `"noir-accent"`, `"comic-ribbon"`), custom `palette`, and genre-matched Canvas FX (`fireflies`, `fog-drift`, `rain`, `petals`, `ash`, `embers`) — NEVER reuse the same yellow/red tilted pill on every clip!
-        3. **YouTube `2:3` Cover Auto-Fit & `hookHideAfter` Fold-Away:** Keep `hookTop` & `hookBottom` strictly **`<= 22` Thai characters each** (auto-fitted via `getComputedTextLength()` inside `x = 130..950`, `y = 215..455`) and set `hookHideAfter: 3.4` so Frame 0 doubles as a viral `2:3` cover while opening the top of the frame during the climax!
-        4. **Studio v2.2 Shorts Cinema Polish & Cross-Video Diversity Guard:** True 2.5D `#bg-front` bokeh layer IN FRONT of actors + Auto-DOF blur on `closeup`/`extreme-closeup` + `whip-left`/`whip-right` motion blur, deterministic `scheduleLivingMotion()` (breathing, ~3.4s blinks, hair/sabai sway, forearm breath) on every shot, toggleable `.part-hand-prop` via `heldProp`, optional multi-chunk `captions: [{ at, text }]` (ONLY when user explicitly opts into burned-in subtitles), `ctaMode: "related-video"` pointing to YouTube Shorts Related Video link, and `qa-series.mjs --check-shorts --check-diversity` checked against `channel_style_history.json`.
-     - **0–1.5s Scroll-Stop Hook (YouTube `2:3` Grid Safe):** Bold 2-line Thai hook banner centered at `y = 215..455` (`padding-top: 215px` so YouTube's `2:3` Shorts channel grid top `~180px` crop NEVER slices Line 1, folding away via `hookHideAfter: 3.4`) + instant punch-zoom / impact flash.
-     - **Optical-Center Hero Visual Stage (`y = 455..1345`, exact center `(540, 900)`):** Frame focal characters symmetrically (`x = 540` single, `[310, 770]` pair; `medium` `baseTop = 890, sc = 1.90`, `closeup` `baseTop = 1070, sc = 2.45`), Split-Screen VS (`top = 830 / 1270, sc = 1.85`), and centerpiece `prop-hero` around `(540, 900)` with symmetric callouts (`x = 270 / 810`) so nothing overlaps the hook banner or optional captions.
-     - **Fast High-Energy Cut Cadence (`1.8–4.5s` per cut, max `5s`):** `closeup` shock → `punch-zoom` → `whip-pan` → `impact-flash + heavy shake` on the twist/hit.
-     - **Amplified Character Acting & Emotional VFX:** 2–3× livelier than the calm `16:9` bedtime edit — snappy `power3.out` / `back.out(1.7)` acting, Split-Screen VS panels, centerpiece prop animations, animated radial speedlines, impact flashes (`0.12s`), comic emotion overlays, and dramatic vignette pulses.
-     - **Optional Dead-Center Kinetic Whisper-Synced Thai Subtitles (Opt-In ONLY — OFF by Default):** Per Step 0 §5, subtitles stay **OFF** unless explicitly requested by the user. When opted in, render large bold `48–56px` `NotoSerifThai.ttf` phrase captions in `y = 1350..1540` with **symmetric `left: 110px; right: 110px`** (dead-center `x = 540`, clearing right-side platform icons `x > 970`, bottom UI `y > 1580`, and YouTube `2:3` grid bottom crop!). Symmetric CTA Card (`left: 110px; right: 110px; top: 1060px`).
-3. **`YOUTUBE_METADATA.md`:**
-   - **3 Title options (STRICT `<= 95` chars, NEVER `> 100` chars):** viral hook, canonical unabridged, dark/raw tone. **HARD LAW:** Every single title option AND every Short title (counting UTF-16 `.length` including Thai vowels, tone marks, spaces, and ` #Shorts`) MUST be `<= 95` characters (strictly `< 100` chars — YouTube's hard limit). Verify every title programmatically via Node `.length` before finishing so YouTube never rejects (`400 invalidTitle`) or truncates mid-word.
-   - **STRICT PLATFORM SEPARATION FOR LONG-VIDEO DESCRIPTIONS:** NEVER reuse the YouTube description (with `00:00` Chapters) for Facebook or other social platforms. Always author TWO distinct sections:
-     1. **`## คำอธิบายคลิป YouTube (YouTube Only)`:** Hook-first strictly faithful summary + **exact clickable YouTube Chapter Timestamps** (`00:00`, `05:00`, ...) computed programmatically from cumulative `data/part01.json`..`partNN.json` durations + YouTube hashtags.
-     2. **`## คำอธิบายคลิปยาว Facebook (Facebook Long Video)`:** Dedicated, concise, scroll-stopping Facebook-native caption (2–4 short engaging lines + bullet/hook + clean hashtags — **ZERO** YouTube `00:00` Chapters timestamp dump, strictly faithful to the story without inventing plot or preaching).
-   - **Shorts Pack (`9:16` Native Shorts — Default HQ Illustrated `1080×1920 @ 60fps`, `1` per tale `~50–60s` for Anthology/Omnibus or `2–3` climax Shorts for a single story; `25–45s` in Optional SVG Mode):** Filename (`short01_9x16.mp4`..`shortNN_9x16.mp4`), title (`<= 95` chars including ` #Shorts`), bespoke 2-line Shot-1 Hook Banner text, caption, and hashtags.
-   - **SEO Tags & Hashtags.**
-4. **Auto-Update Annual Roadmap Checklist (`YEAR_CONTENT_ROADMAP_52WEEKS.md`):**
-   - If `YEAR_CONTENT_ROADMAP_52WEEKS.md` exists in the workspace root, **automatically mark the completed story as done (`- [ ]` → `- [x]`)** as soon as its final build/render-pack and publishing deliverables are finished, and mark the week row `[x]` in Section 3 once all 15 stories in that week are completed.
-
-## Strict Prohibitions & Red Flags
-
-| Temptation / Rationalization | Why It Fails | Required Rule |
-|---|---|---|
-| "Generate all characters, props, and BGs from scratch on every new story without asking" | Wastes image-gen quota, time, and loses cross-story visual consistency | **Step 2A Mandatory:** Inspect `asset-library/manifest.json` first, list Reusable vs. Missing assets, ask before generating, and save all new assets back into `asset-library/` |
-| "Silently swap in wrong-gender or cheap `gTTS` audio when TTS fails" | Ruins audience immersion and wastes downstream animation work | **Voice-First Gate:** Always obtain explicit user approval on the narration voice/audio file before Whisper transcription or animation |
-| "Spawn 4–10 parallel subagents to finish episodes faster" | Burns 5–10x tokens, hits `429 RESOURCE_EXHAUSTED`, causes inconsistent style | Author all `data/partXX.json` in the main session in parallel file-write batches |
-| "Write custom HTML/SVG per scene for higher quality" | Explodes token count and breaks maintainability | Keep 1 shared `engine.js` + reusable `prop`/`staging` set-pieces + compact JSON |
-| "Run `hyperframes check --snapshots` & inspect 3–4 PNGs per scene" | Spawns 599 Chrome samples per part and burns 100k+ vision tokens | Use `node --check` + Node JSON validator + user Studio preview on Part 01 |
-| "Use `mklink /J` junctions to share `assets/` on Windows" | HyperFrames Studio returns `403 Forbidden` for paths resolving outside project root | Always copy real `assets/` directory per `build/partXX/` |
-| "Add rhythmic mouth-flapping lip-sync during `talk`" | Looks distracting and robotic over narration | Use static contextual facial `mood` + subtle head/hand gestures only |
-| "Render all parts sequentially inside this agent session" | Burns tokens polling/waiting and risks shell timeouts or OOM | Deliver `scripts/render-all.ps1` with `--low-memory-mode` for 0-token offline rendering |
-| "Cap characters at 2–4 so layout is simpler" | Drops named characters mentioned in narration, breaking story accuracy | Support unlimited `char` with automatic wide-row (5–7) and 2-row (8+) layout |
-| "Soften/censor dark plot beats, invent extra drama, or add personal commentary/morals" | Violates source fidelity and breaks the direct, chronological storytelling style | Tell the canonical story start-to-finish directly without censoring facts, inventing plot, or inserting personal opinions |
-| "Write the entire story script in one short 7k-char pass" | Compresses a 45-minute canonical story into a rushed 9-minute summary, losing all raw detail | Follow Step 0.5: audit canonical beats, write act-by-act (6–10 acts), and verify `chars / 775` matches target duration before handoff |
-| "Author Parts 02..NN right away to save turns without launching Studio Preview first" | If rigs, emotions, or staging have issues, every part has to be redone — wasting tokens | **HARD STOP at Step 3:** launch live HyperFrames Studio on Part 01 / first 2 minutes and wait for explicit user approval before authoring Part 02+ |
-| "Call paid per-chunk cloud TTS / voice cloning (`minimax/speech-02-turbo`, etc.) without quoting cost" | Rapidly runs up unexpected per-episode API charges (~100 THB+/ep) or hits silent voice mismatches | Under **Voice-First Gate**, quote total cost upfront and get explicit approval, or use free/user-supplied voiceover first |
-| "Generate tall realistic AI standees (~6–7 heads) or tilt cutouts sideways (`rotation: 14`)" | Looks stiff and comical like falling cardboard; static idle pose misses story action | Use ~2.5–3 heads cute 2D cartoon proportions, gentle squash-crouch bows (`±2.5°–3°`), and `_<pose>` multi-pose action cutouts |
-| "Build procedural low-poly 3D characters, apply `ACESFilmicToneMapping` to 2D art, or jump-cut rapidly out of context" | Plastic 3D look, washed-out colors, erratic camera motion, and frantic mouth-flapping ruin storytelling | When using Option B HD-2D v2, use `NoToneMapping` + `SRGBColorSpace` + standee lighting harmonization + calm context-synced `camTrack` glides + zero mouth-flapping |
-| "Put foreground props (boats/tables) and actors at identical `Z` without `renderOrder`, `clippingPlanes`, or hiding water shadows" | Causes WebGL transparent Z-fighting stripes through pants, feet poking under the hull, and oval shadows floating on water | Enforce `>= 0.20m` Z-gap, deterministic `renderOrder = Math.round((z + 10) * 100)`, `localClippingEnabled = true` at hull keel, and hide `disc`/`castShadow` when `onBoat: true` |
-| "Load Three.js from CDN or copy only `three.module.js` without `three.core.js`" | Fails offline / headless HyperFrames render with broken ES module resolution | Bundle both `three.module.js` and `three.core.js` locally into `assets/lib/three/` via `importmap` |
-| "Reuse the exact same visual theme, title card, static staging, and bare silent narration across every story" | Triggers YouTube YPP **Inauthentic Content** (mass-produced template / AI slop) rejection during channel review | Recommend a story-matched style & theme pack in Step 0, create unique signature leads/climax assets per story, and mix offline BGM/SFX ambience (Step 7) |
-| "Reuse main/named lead characters from a previous story on a new story" | Breaks story uniqueness, confuses viewers, and risks YouTube Inauthentic Content flags | **NEVER reuse lead characters across stories:** always generate 100% fresh main cast per story; only reuse generic unnamed extras (`extra-*`), neutral props, and common backdrops |
-| "Allow early `hf-seek` events to run `mountScene()` before `initPromise` finishes preloading textures" | Locks Scene 0 onto a blank white untextured cyclorama with zero characters mounted for the entire opening scene | Keep `cyclorama.visible = false` until textured, guard `renderAt()` with `if (!texturesReady) return;`, and force-remount `renderAt(latestRequestedT, true)` once `Promise.all` resolves |
-| "Zoom `focus-prop`/`focus-char` too tightly or pitch downward (`lookAt.y = 0.35`) against a short cyclorama" | Exposes a curved black void at the bottom edge of the frame and slices actors' heads off at the top | Use tall, horizon-centered cyclorama (`R=20, H=14.8, y=1.15`), keep `focus-prop`/`focus-char` `zDist >= 3.9–4.4`, and clamp `lookAt.y >= 1.05` so full crowned heads and backdrops stay cleanly framed |
-| "Show foreground cast during the opening Title Card or place standing actors/crowds on aerial panoramic BGs (`ayutthaya-palace`)" | Characters' heads collide with the title banner, and figures appear to stand on castle walls or float on river water | Keep the opening title-card scene purely scenic (`cast: []`, no `crowd`, ending right before the first character enters), and reserve aerial panoramas strictly for character-free establishing shots |
-| "Tween `x`/`y`/`scale`/`rotation` directly on an SVG `<g transform="translate(...)">`" | GSAP scales from SVG `(0,0)` causing props to jump/bounce ("เด้งๆ"), and `fromTo({ x, y })` overwrites `translate(...)`, teleporting props like crocodiles to `y=0` | Always separate static outer `<g transform="translate(cx, cy)">` from inner animated `<g>` at local `(0,0)` with explicit `transformOrigin: "50% 50%"`, and animate rigid orbs/pedestals with opacity-only `.prop-glow` |
-| "Put opaque centerpiece props (`crystal-orb`, altars) in `frontProp` over `y=410..700` or skip Single-Actor Auto-Offset" | Props cover the centered character's face/head like a lampshade | Follow the 4-Zone layout (`backProp`, `floorProp` below knees, `frontProp`) + auto-offset (`x=620` actor vs `x=1240` prop) and visually verify 6–8 key frames via `hyperframes snapshot` on Part 01 Pilot |
-| "Draw bare flat triangles/rectangles or load GSAP from `cdn.jsdelivr.net` in `build-series.mjs`" | Flat geometric backgrounds look amateur, and CDN scripts fail offline rendering | Use multi-stop gradients, organic Bézier silhouettes, volumetric light shafts, local offline `assets/gsap.min.js`, and preserve `mood` + `staging` in `data.js` |
-| "Skip beast↔human transformation scenes or draw signature creatures (crocodiles, nagas, horses) as a tiny flat strip" | Misses iconic narration beats and makes key monsters look rushed/unreadable | Draw hero creatures at full scale (`50–70%` width, `y=520..880`) with full shaded anatomy (scales, legs, claws, articulated `.prop-jaw`, signature fangs/eyes) and explicit before/after transformation scenes |
-| "Draw child/short SVG rigs squished down near the bottom of `viewBox='0 0 320 480'`" | `anim-helpers.js` pivots (`118 220`, `202 220`, `160 320`, `160 185`) miss the real joints by 60–116px, ripping arms/torso apart during bows/walks and overflowing `applyMood` eyebrows outside narrow heads | Draw ALL rigs at canonical joint coordinates (`neck y=185`, `shoulders y=220`, `waist y=320`, `hips y=345`, `feet y=455`, head width `~84–88px`) and shrink child/short characters externally via `CHAR_SCALE_MAP[cid]` in `engine.js` |
-| "Write YouTube long or Short titles longer than 100 characters (forgetting Thai vowels/tone marks count as characters)" | YouTube Data API rejects titles `> 100` UTF-16 chars (`400 invalidTitle`) and auto-truncation slices Thai words mid-syllable | Keep EVERY YouTube title option and every Short title (including ` #Shorts`) strictly `<= 95` UTF-16 chars (NEVER `> 100`), verified programmatically with Node `.length` |
-| "Reuse the YouTube long-video description (with 20+ lines of `00:00` Chapters) for Facebook or other social platforms" | YouTube timestamp dumps look cluttered and robotic in Facebook's feed, hurting click-through and watch time | Always author a separate `## คำอธิบายคลิปยาว Facebook` section (concise 2–4 line hook + clean hashtags, ZERO `00:00` Chapters) and route YouTube vs Facebook descriptions separately in `publisher/` |
-| "Produce 6 filler Shorts by lazy FFmpeg center-cropping (`crop=ih*9/16:ih`) the slow 16:9 bedtime video" | Slices left/right characters in half, leaves static 12–16s bedtime holds with no hook/framing/impact, and tanks Shorts/Reels/TikTok retention | Default to native `1080×1920 @ 60fps` **HQ Illustrated Cinema Shorts** (context-driven bespoke `9:16` artwork with dynamic scene count, Shot-1 Hook Banner fading at `3.6–4.2s`, subtitles OFF, `1` Short per tale `~50–60s` for Anthology/Omnibus or `2–3` climax Shorts for a single story, verified via Visual QA contact sheet); use **Optional SVG/Kinetic-Subtitle Mode** (`templates/shorts-template/`, Studio Preview before render, kinetic subtitles opt-in only) only when explicitly chosen |
-| "Synthesize fake SFX with Python/FFmpeg noise generators or silently re-voice Shorts with `edge-tts`" | Procedural sine/noise SFX sound artificial and messy, and `edge-tts` breaks narrator voice consistency | Keep narration clean by default (only add real recorded/stock SFX if user supplies them), and NEVER use `edge-tts` for Shorts: use user-supplied Short audio if present, otherwise slice peak climax scenes (`2–3` for a single story, or `1` per tale for Anthology/Omnibus) from the user's long narration |
-| "Opening every Short with the same blue/red `split-vs` shot, tilted red-pill hook banner, and crimson embers to save tokens" | Triggers YouTube YPP mass-produced template flags and makes every clip look cloned | Give EVERY Short its own per-story art style, palette, and bespoke Shot-1 Hook Banner design (Default HQ Illustrated mode); in Optional SVG mode, reuse engine plumbing only with fresh opening choreography (`world-pan`/`hero-reveal`/`extreme-closeup`/`prop-hero`), bespoke `hookStyle`/`palette`, story-matched atmosphere FX, and `<= 22` char auto-fitted hook lines |
-| "Starting to author rigs, backgrounds, or generate AI images without first asking the user which visual mode (and Hybrid ratio) they want" | Violates Step 0 Hard Gate, risks building the wrong visual style (e.g., static cutouts when user wants limb acting), and wastes time/quota on full rework | **Step 0 Hard Gate:** Always ask the user first (Option A Pure SVG v2.2 / Option C True Hybrid 80/20 / Option C 50/50 with quota warning / Option B HD-2D / Option D 3D) before creating any art or generating images |
-| "Defaulting to 50/50 heavy AI cutscenes (40–60+ images) or spawning 6+ parallel `image-generator` subagents on a 1–4 hour video" | Triggers HTTP 503 bursts and exhausts `image-generator` HTTP 429 `RESOURCE_EXHAUSTED` quota mid-project | Recommend **Option C True Hybrid 80/20** (~10–20 Key-Art cutscenes max, 1–3 peak action beats per tale) and cap concurrent `image-generator` subagents at **3–4 per batch** |
-| "Fix a rigid scene count (e.g., force 6 scenes for every Short), burn in subtitles, add hard black `drawbox` bands, or render below `60fps` in HQ Illustrated Shorts" | Rigid scene counts break each tale's natural pacing, burned-in subtitles and hard `drawbox` bars clutter bespoke `9:16` artwork, and sub-60fps `zoompan` pans stutter visibly on mobile | In Default **HQ Illustrated Cinema Shorts**, vary scene count dynamically with narration beats (never force 6 scenes/story), keep subtitles **STRICTLY OFF** (Shot-1 Hook Banner only, fading at `3.6–4.2s`), apply only soft `vignette=PI/4.8` (**NEVER `drawbox`**), and render clean full-bleed `1080×1920 @ 60fps` |
-| "Deliver rendered Shorts MP4 files without inspecting a Visual QA contact sheet of Shot 1 and key scenes first" | Thai hook banner text may clip outside YouTube `2:3` safe bounds, obscure faces/focal subjects, or ship AI artwork defects/stray text directly to viewers | **Visual QA Contact Sheet Gate (MANDATORY):** Before delivering any Shorts MP4, extract Shot 1 and key scene frames into a contact sheet and verify Thai text stays inside safe bounds, never covers focal points, and artwork has zero defects |
-| "Opening a long-form video with slow greetings/lectures (`สวัสดีครับ วันนี้จะมาเล่า...`) OR a bloated 25–50s unnamed climax-spoiler flashback hook (`> 160` Thai chars) that omits the story title" | Slow intros lose viewers in 10s, while bloated unnamed flashback spoilers confuse viewers ("เรื่องอะไรวะ?") and feel jarring when cutting abruptly back to Act 1 | **5–10s Micro-Hook Law:** Strictly **`80–150` Thai chars (`2–3` short sentences, `<= 160` max)** using the 3-beat formula: `1 punchy curiosity hook (no full-ending spoiler) → explicitly name the story → smooth bridge straight into Act 1` (put optional context only at the outro) |
-| "Shipping a YouTube thumbnail with small/wordy text (`< 100px`, `> 16` chars/line), plain title repetition, tiny metadata pills (`93 นาที เต็มเรื่อง`), or small characters surrounded by dark empty space" | Looks unreadable and dull on mobile feeds, causing low CTR even when the story is great | Enforce **GIGANTIC `110–145px` 2–4 word shock/curiosity hooks** (`<= 12–16` Thai chars/line), `65–80%` close-up facial framing, thick dark stroke (`20–24px`) + drop shadow, clear bottom-right timestamp safe zone (`x > 1060, y > 610`), and mandatory `read_file` visual check |
+1. **YouTube YPP Originality:** Unique per-story theme pack, fresh named lead cast per story, clean `-14 LUFS` audio (optional real-file soundscape).
+2. **High-CTR Thumbnail (`1280×720` via `templates/thumbnail-template/`):** Gigantic `110–145px` 2–4 word Thai curiosity hook (`<= 12–16` chars/line, zero metadata pills), `65–80%` close-up emotional framing, clear bottom-right timestamp zone (`x > 1060, y > 610`), visually verified once via `read_file`.
+3. **Native `9:16` Shorts (`1080×1920 @ 60fps`):** Default for Option B v3 is a **1–3 Minute Story-Summary All-I2V Short (`~90–150s`, native `9:16` `1080×1920 @ 60fps`)**: stitch a tight chronological highlight summary directly from the approved master audio (`audio/chunks/short01.m4a`, same narrator voice, zero `edge-tts`) or accept a user-supplied summary voiceover; generate bespoke native `9:16` anime keyframes (0 credits, locked to Phase 1 Turnaround Sheets) for every summary beat (`12–18` scenes), then run **Veo 3.1 Lite `image_to_video` (`9:16`) on EVERY scene (`all-i2v`)** (quote total credits before running video jobs); render at `1080×1920 @ 60fps` via `pack-colab.mjs` Cell 4 (Shot-1 vertical Hook Banner fading at `3.6–4.2s`, subtitles OFF, zero lazy 16:9 crop, 0.000s audio drift). Optional still-illustrated or SVG Shorts only if explicitly requested.
+4. **`YOUTUBE_METADATA.md`:**
+   - 3 title options + all Short titles strictly **`<= 95` UTF-16 chars** (including ` #Shorts`).
+   - Strictly separate `## คำอธิบายคลิป YouTube` (with exact cumulative `00:00` Chapters) and `## คำอธิบายคลิปยาว Facebook` (2–4 punchy lines, **ZERO `00:00` timestamps**).
+5. **Roadmap Auto-Update:** If `YEAR_CONTENT_ROADMAP_52WEEKS.md` exists, mark the completed story `- [ ]` -> `- [x]`.

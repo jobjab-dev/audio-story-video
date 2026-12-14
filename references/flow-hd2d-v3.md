@@ -1,0 +1,275 @@
+# HD-2D v3 Multi-Pose & Google Flow 0-Token Batch Pipeline
+
+> **Progressive Disclosure Reference:** Load this guide during **Step 2 (Asset Queue & Ingest)** and **Step 4 (Authoring `data/partXX.json`)** whenever using **Option B v3 (HD-2D Multi-Pose + Google Flow 0-Token Batch)**.
+
+---
+
+## 1. Architecture: Brain vs. Hands vs. Renderer
+
+| Role | Component | Responsibility |
+|---|---|---|
+| **Brain** | Antigravity Agent | Reads transcripts (`transcripts/parts_compact/partXX.txt`), authors `flow-queue.json`, invokes `ingest-flow.mjs`, writes compact `data/partXX.json`, runs 0-Chrome `qa-series.mjs`. |
+| **Hands (0 AI Token)** | `scripts/flow-runner.mjs` + `scripts/flow-selectors.json` | Connects to the user's logged-in Chrome via CDP (`--remote-debugging-port=9222`), runs `flow-queue.json` sequentially (1 tab, 0 tokens), saves directly into `assets/raw_flow/`. |
+| **Ingest** | `scripts/ingest-flow.mjs` | Dual Chroma-Key (`#00FF00` / `#FF00FF`) + despill via `sharp` (optional `_grid.png` slicing & `--use-rembg` fallback), Bottom-Center Feet-Baseline normalization, `manifest.json` update, and `qa_assets_sheet.html`. |
+| **Renderer** | `engine-hd2d/` + `scripts/render-all.ps1` + `scripts/splice-cutscenes.mjs` | Renders base HD-2D stage at `1920x1080 @ 60fps` (zero `<video>` tags in Chromium), then overlays muted `1920x1080 @ 60fps` Flow MP4 cutscenes via FFmpeg with `0.75x–1.15x` speed clamping and Alpha Fade (`format=yuva420p` + `fade=alpha=1:d=0.25`) for **zero audio drift**. |
+
+---
+
+## 2. 3-Phase Reference Pipeline (`flow-queue.json`)
+
+> **Style-First Hard Rule:** Before authoring `flow-queue.json` or running `flow-runner.mjs`, **always ask the user and lock the exact visual art style** (e.g., All-Ages 2D Comic Anime, Warm Gouache Storybook, Dark Ink Noir) so Phase 1 never wastes credits on an unwanted style.
+
+To guarantee **100% character face and costume consistency** across a 1–4 hour story, always run generation in 3 phases with a mandatory human gate after Phase 1:
+
+1. **Phase 1 (`master_char`):**
+   - Generate **1 master character portrait** per named lead character (full body, neutral front-3/4 standing pose, consistent art style bible).
+   - **HARD STOP — Human Character Approval Gate:** Wait for the user to approve all Phase 1 master portraits in `assets/raw_flow/master_char/`. For any rejected portrait, user deletes the file and runs `--phase 1 --resume` (Delete-to-Retry).
+2. **Phase 2 (`char_poses`):**
+   - Attach each character's approved Phase 1 Turnaround Master as **Reference / Ingredients** in Google Flow AND embed the character's visual description directly in every pose prompt (double-lock against reference drift).
+   - **MANDATORY — 1 Full-Resolution Image (`1067×1600`) Per Pose/Angle (NEVER Grid Sheets):** Never pack multiple character poses into a single `_grid.png` sheet (cell crops lose facial/costume detail). Use `flow-runner.mjs --fast` (`4–8s` jitter, `45s` rest every 25 jobs) for 2× faster 0-credit still batches while keeping full detail on every pose + `side` profile + `back` over-the-shoulder angle.
+   - Generate **1 pose per image** on a **Solid Flat Chroma-Key Background**:
+     - **Default (`#00FF00` Solid Chroma Green):** Use for characters with zero green on clothes, skin, or accessories.
+     - **Green-Clad Characters (`#FF00FF` Solid Chroma Magenta):** Whenever a character wears green clothing (e.g., green sabai, green chongkraben, emerald robe, foliage crown), set `"chromaBg": "#FF00FF"` and prompt a solid flat `#FF00FF` magenta background so `ingest-flow.mjs` keys and despills magenta cleanly without eating green garments.
+   - **Required Core Poses:**
+     - **Main Leads (6 poses):** `idle`, `talk`, `action`, `kneel`, `react`, `fallen`
+     - **Minor Extras (2 poses):** `idle`, `react`
+     - **Context-Specific Poses:** Add only poses explicitly narrated in the script (e.g., `ride_horse`, `sneak_grab`, `wai_plead`).
+3. **Phase 3 (`bgs` + `inserts` + `cutscenes`):**
+   - `bgs`: 16:9 painterly backdrops (`assets/raw_flow/bgs/<id>.jpg`) using the story's Style Reference.
+   - `inserts`: 16:9 close-up prop insert shots (`assets/raw_flow/inserts/<id>.jpg`) for key objects spotlighted in narration.
+   - `cutscenes`: 16:9 MP4 video cutscenes (`assets/raw_flow/cutscenes/<id>.mp4`).
+
+---
+
+## 3. Tool & Model Tier Routing Rules (Enforced by `flow-runner.mjs` & `qa-series.mjs`)
+
+1. **Still Images (`master_char`, `char_poses`, `bgs`, `inserts`):**
+   - Use `mode: "image"` (Phase 1) or `mode: "image_with_ref"` (Phase 2 & 3) attaching Style/Character Reference to lock one cohesive illustration style.
+2. **Video Cutscenes (`cutscenes`):**
+   - **MANDATORY:** `mode` MUST be `"image_to_video"` or `"ingredients_to_video"`, with non-empty `references[]` (approved master character + backdrop) or `startFrame` (still keyframe first, then video prompt specifying camera, subject motion, environment, and constraints).
+   - **FORBIDDEN:** Bare `text_to_video` without image references — `flow-runner.mjs` and `qa-series.mjs --check-flow` hard-reject it to prevent character face drift.
+3. **Model Tier Routing (`tier`):**
+   - `"tier": "standard"` (**Veo 3.1 Lite / Lower Priority**): Default for general action/transition cutscenes.
+   - `"tier": "hero"` (**Veo Fast / Quality**): Strictly reserved for the **Micro-Hook (`0:00–0:10`)** and **2–3 peak climax shots** per film.
+
+### Example `flow-queue.json` (v3.0)
+
+```json
+{
+  "version": "3.0",
+  "story": "sample-epic",
+  "styleReference": "assets/raw_flow/master_char/char-hero_master.png",
+  "jobs": [
+    {
+      "id": "p1_hero_master",
+      "phase": 1,
+      "kind": "master_char",
+      "charId": "char-hero",
+      "age": "adult",
+      "mode": "image",
+      "aspectRatio": "2:3",
+      "prompt": "Full-body 2D stylized Thai folklore storybook character, brave young prince in crimson silk, warm gouache cel-shading, bold charcoal ink outlines, full head-to-bare-feet margins",
+      "output": "assets/raw_flow/master_char/char-hero_master.png"
+    },
+    {
+      "id": "p2_hero_kneel",
+      "phase": 2,
+      "kind": "char_poses",
+      "charId": "char-hero",
+      "pose": "kneel",
+      "heightRatio": 0.65,
+      "chromaBg": "#00FF00",
+      "mode": "image_with_ref",
+      "references": ["assets/raw_flow/master_char/char-hero_master.png"],
+      "aspectRatio": "2:3",
+      "prompt": "Same character kneeling humbly with hands raised in wai, full body visible, isolated on solid flat #00FF00 bright chroma green background, no shadows on floor",
+      "output": "assets/raw_flow/char_poses/char-hero_kneel.png"
+    },
+    {
+      "id": "p2_lady_idle",
+      "phase": 2,
+      "kind": "char_poses",
+      "charId": "char-emerald-lady",
+      "pose": "idle",
+      "heightRatio": 1.0,
+      "chromaBg": "#FF00FF",
+      "mode": "image_with_ref",
+      "references": ["assets/raw_flow/master_char/char-emerald-lady_master.png"],
+      "aspectRatio": "2:3",
+      "prompt": "Same character wearing emerald green sabai standing calmly, full body visible, isolated on solid flat #FF00FF bright chroma magenta background, zero pink on clothes",
+      "output": "assets/raw_flow/char_poses/char-emerald-lady_idle.png"
+    },
+    {
+      "id": "p3_bg_palace",
+      "phase": 3,
+      "kind": "bgs",
+      "bgId": "palace-hall",
+      "mode": "image_with_ref",
+      "references": ["assets/raw_flow/master_char/char-hero_master.png"],
+      "aspectRatio": "16:9",
+      "prompt": "Wide ground-level interior of ancient Thai royal pavilion, open wooden floor foreground, warm lantern light, painterly gouache storybook style, zero characters",
+      "output": "assets/raw_flow/bgs/palace-hall.jpg"
+    },
+    {
+      "id": "p3_insert_dagger",
+      "phase": 3,
+      "kind": "inserts",
+      "insertId": "golden-dagger",
+      "mode": "image_with_ref",
+      "references": ["assets/raw_flow/bgs/palace-hall.jpg"],
+      "aspectRatio": "16:9",
+      "prompt": "Extreme macro close-up insert shot of ornate ancient golden dagger resting on dark carved teak table, dramatic rim light, painterly storybook style",
+      "output": "assets/raw_flow/inserts/golden-dagger.jpg"
+    },
+    {
+      "id": "p3_cs_hook",
+      "phase": 3,
+      "kind": "cutscenes",
+      "cutsceneId": "cs-micro-hook",
+      "mode": "ingredients_to_video",
+      "tier": "hero",
+      "references": [
+        "assets/raw_flow/master_char/char-hero_master.png",
+        "assets/raw_flow/bgs/palace-hall.jpg"
+      ],
+      "aspectRatio": "16:9",
+      "prompt": "Slow dramatic push-in camera on the young prince drawing his glowing blade inside the lantern-lit palace hall, swirling embers and silk cape billowing, 2D painterly anime storybook motion, no text, no watermark",
+      "output": "assets/raw_flow/cutscenes/cs-micro-hook.mp4"
+    }
+  ]
+}
+```
+
+---
+
+## 4. Running the 0-Token Flow Runner & Asset Ingest (Windows PowerShell)
+
+1. **Launch Chrome with CDP enabled (1 dedicated logged-in window, never headless):**
+   ```powershell
+   & "C:\Program Files\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222 --user-data-dir="C:\Users\Acer\jobjab\story\.chrome-profile" https://flow.google.com
+   ```
+   *(Note: Chrome 136+ blocks `--remote-debugging-port` on the default `User Data` directory; using the gitignored `.chrome-profile` persists your Google Flow login cleanly without conflicting with daily Chrome.)*
+2. **Verify Google Flow DOM selectors before any batch run (clicks nothing):**
+   ```powershell
+   node scripts\flow-runner.mjs --test-selectors
+   ```
+3. **Dry-Run summary & Phase-by-Phase execution:**
+   ```powershell
+   node scripts\flow-runner.mjs --queue flow-queue.json --phase 1 --dry-run
+   node scripts\flow-runner.mjs --queue flow-queue.json --phase 1
+   # -> Human Character Approval Gate (delete bad files in assets\raw_flow\master_char\ & run --resume)
+   node scripts\flow-runner.mjs --queue flow-queue.json --phase 2 --resume
+   node scripts\flow-runner.mjs --queue flow-queue.json --phase 3 --resume
+   ```
+   - Guardrails built into `flow-runner.mjs`: sequential 1-tab execution, random `15–30s` inter-job jitter, `2–3 min` cooldown every 15 jobs, `flow-state.json` persistence after every job, direct save to `assets/raw_flow/` via CDP `Browser.setDownloadBehavior` + media fallback, and **Hard Pause + Terminal Bell (`\x07`)** on CAPTCHA, Rate Limit, selector failure, or 2 consecutive failures.
+4. **Ingest, Chroma-Key, Feet-Baseline Normalization & Visual Review Sheet:**
+   ```powershell
+   node scripts\ingest-flow.mjs --raw-dir assets\raw_flow --queue flow-queue.json --story <slug> --project-dir .
+   ```
+   - Optional flags: `--grid 2x2` or `--grid 3x2` (for `_grid.png` sprite sheets), `--use-rembg` (fallback via local `rembg` CLI).
+   - Writes `heightRatio` (`idle/talk/action/react: 1.0`, `kneel: 0.65`, `fallen: 0.35`) and default `handAnchor` into `asset-library/manifest.json` with **Bottom-Center Feet-Baseline** locked at `y = 912 / 960` (`baselineY = 0.95`).
+   - Generates offline `qa_assets_sheet.html` with dark/light/checkerboard switcher, red baseline guide, and one-click `Remove-Item` copy buttons for 2-minute **Delete-to-Retry**.
+
+---
+
+## 5. Step 4: Context Routing & Studio-Grade Pacing (`data/partXX.json`)
+
+Apply these million-subscriber editing rules when authoring `data/partXX.json`:
+
+1. **Full-Frame Flow Anime Cinema + User-Selected Video Motion Mode (`hybrid-i2v` vs `all-i2v`):**
+   - **Recommended Production Mode:** After locking all named characters in Phase 1 (4-view Turnaround Sheets), generate **Full-Frame 16:9 Composed Anime Shots (`inserts/scXX.jpg`, 0 credits unlimited)** with locked character references + visual bibles so characters have real perspective, grounded shadows, eye contact, and natural interactions. Use **`flow-runner.mjs --direct --project-per-part --concurrency 2 --video-concurrency 1`** (Direct Mode: Agent OFF, `x1` output, Thinking `ต่ำ`, UI aspect ratio `16:9`/`9:16` configured automatically, global "Show muted videos" ON, Hard-Assert ref chip verification + reuse-by-filename per project, safe randomized `10–22s` still pacing / `18–32s` video pacing, `2–3 min` cooldown every 15 jobs, and immediate Hard Pause on unusual-activity / 2 consecutive failures!).
+   - **Fresh Flow Project Per Part/Short (`--new-project` / `--project-per-part`):** Always start each Part or Short in a fresh Google Flow project so the project grid stays lightweight (~30–40 tiles instead of 300+), avoiding DOM slowdown and bloated asset pickers.
+   - **Mandatory Video Motion Mode Choice (Ask User at Step 0 + Quote Credits Before Phase 3 Video Jobs):**
+     - **`hybrid-i2v` (Selective Image-to-Video — Default / Credit-Saver):** Opening Micro-Hook (`0:00–0:08`) ALWAYS uses Image-to-Video (`videoCutscene`), plus **2–4 selective Image-to-Video clips per 5-minute part** (`mode: "image_to_video"`, `tier: "standard"` Veo 3.1 Lite, `5 credits/clip`, `~15–25 credits/part`) on peak emotional/magic/action highlights. All remaining scenes animate at 60fps with **smooth one-way 0-Quota GPU 2.5D Depth Parallax + Optical Bokeh DOF** across 9 camera moves (`push-in`, `pull-out`, `pan-left/right`, `tilt-up/down`, `ken-burns-left/right`, `dramatic-zoom`), optional one-way `cam: "reframe"`, particles & glow. Reserve `punch_zoom` / `shake` **strictly** for rare genuine physical impacts (max 1–2 per 5-min part).
+     - **`all-i2v` (Full AI Drama — Image-to-Video on EVERY Scene):** Generate 0-credit Full-Frame 16:9 Anime keyframes for **every scene** first (so Phase 1 character faces & art style stay 100% locked), then run `image_to_video` (Veo 3.1 Lite, `~5 credits/scene`) on **every scene** to produce a fully animated AI drama. Always quote total credit count and wait for explicit user approval before running Phase 3 video jobs.
+   - **Shot Density & Flow Daily Quota Presets (User-Selected at Step 0 — NEVER Hardcode, ZERO Duplicate Scene Reuse!):**
+     Google Flow enforces a dynamic rolling daily image cap per model/account (especially on 2K multi-reference Nano Banana 3). Always quote estimated total images + expected Flow days at Step 0 and let the user choose. **Never repeat/reuse the same still image across different scenes** — keep motion alive every 4–6s purely through fewer context-anchored shots + camera reframing `beats[]`:
+
+     | Preset | Unique Images / 5-min Part | 45-min Story (9 Parts) | 60-min Story (12 Parts) | How Visual Motion Stays Dynamic Every 4–6s |
+     |---|---|---|---|---|
+     | **`quota-saver`** *(Recommended for 45–60m+ 1-day runs)* | **8–12** | ~75–110 | ~100–145 | **Zero duplicate scene reuse** — 1 bespoke context-anchored shot per narrative beat (~25–35s hold) + **smooth one-way 0-Quota GPU 2.5D Depth Parallax + Bokeh DOF** and optional one-way `cam: "reframe"` beats (**ZERO periodic `punch_zoom`/`shake` bounce spam**) |
+     | **`balanced`** *(Recommended for 15–45m)* | **14–20** | ~130–185 | ~170–240 | Zero duplicate scene reuse — fresh bespoke shot on every major story shift + `beats[]` camera/VFX every 4–6s |
+     | **`cinema-max`** *(Short 5–20m or multi-day Flow runs)* | **28–38** | ~260–340 | ~340–450 | Bespoke unique image nearly every 1–2 sentences (plan for 2+ Flow daily quota windows on long films) |
+     | **`custom`** | User-defined | User-defined | User-defined | Honor the user's exact target images/part or total image budget |
+   - **Narrative-Synced Variable Shot Pacing Law (NEVER Fixed Equal Intervals!):**
+     - Never cut on a robotic equal timer (e.g. every 6.5s). Cut strictly at transcript beat/emotion transitions so narration NEVER runs ahead of a stale image:
+       - **Fast action / comedic punchlines / plot twists:** `2.5–4.5s` per shot (minimum `2.5s` so it never feels dizzy/chaotic).
+       - **Dialogue / story progression:** `4.5–7.5s` per shot, cutting immediately when the narrator shifts to a new subject or event.
+       - **Emotional / dream / atmospheric / I2V holds:** `8.0–11.5s` ONLY when narration lingers poetically on a single moment.
+   - **Anti-Bounce Camera Law (Studio Cinema Smoothness — ZERO Rubber-Band Zoom Spam):**
+     - **NEVER** put `cam: "punch_zoom"` or `cam: "shake"` on a periodic timer (e.g. every 4–5s) or on calm dialogue/narration scenes — repeated zoom in-and-out bounces look comical and amateurish (automatically flagged by `qa-series.mjs` `[camera-bounce]`).
+     - Reserve `punch_zoom` and `shake` **strictly** for real physical impacts, thunderclaps, slaps, or shock reveals (**max 1–2 per 5-min part**).
+     - For long full-frame `insert` shots (`12–35s`), rely on continuous **one-way 0-Quota GPU 2.5D Depth Parallax + Bokeh DOF** (`push-in`, `pull-out`, `pan`, `tilt`, `ken-burns`) and optional one-way `beats[].cam = "reframe"` (smooth zoom/pan settle with zero bounce-back). Note that `qa-series.mjs` intentionally exempts full-frame `insert` scenes from the `> 6s` static hold warning so artificial timer beats are never needed.
+2. **Prop Insert Shot (`insert`):**
+   - Whenever narration spotlights a key object (dagger, poison apple, ring, letter, scroll), cut directly to `"insert": "<id>"` with Slow Zoom/Pan.
+3. **HD-2D Multi-Pose Stage + 4–6s Visual Beat Law:**
+   - Used for dialogue, travel, tension, and world-building.
+   - **MANDATORY:** Trigger at least one visual change every **4–6 seconds** (scene cut, camera shot/track change, `swapPose`, or `beats[].macro`). Never leave a static frame longer than 6 seconds (automatically flagged by `qa-series.mjs`).
+4. **Compact JSON Contract (ZERO inline GSAP/HTML):**
+
+```json
+{
+  "engine": "hd2d-v3",
+  "dur": 300,
+  "audio": "part01.m4a",
+  "storyTitle": "ชื่อเรื่อง",
+  "theme": "T2",
+  "scenes": [
+    {
+      "start": 0,
+      "end": 9.2,
+      "videoCutscene": { "id": "cs-micro-hook", "transition": "hard_cut", "fillMode": "kenburns" },
+      "title": "ชื่อเรื่อง|คำโปรยสั้น",
+      "cast": []
+    },
+    {
+      "start": 9.2,
+      "end": 14.5,
+      "insert": "golden-dagger",
+      "insertCam": "push-in",
+      "transition": "crossfade",
+      "light": "warm",
+      "particles": "embers",
+      "cast": []
+    },
+    {
+      "start": 14.5,
+      "end": 28.0,
+      "bg": "palace-hall",
+      "light": "warm",
+      "particles": "motes",
+      "shot": "over_shoulder",
+      "transition": "hard_cut",
+      "prop": "golden-dagger",
+      "cast": [
+        { "id": "char-hero", "pos": [-1.25, 0, 0.25] },
+        { "id": "char-rival", "pos": [1.25, 0, 0.30], "flip": true }
+      ],
+      "beats": [
+        { "at": 18.0, "macro": "strike_clash", "actor": "char-hero", "target": "char-rival", "intensity": 1.0 },
+        { "at": 22.8, "macro": "recoil_fall", "actor": "char-rival", "intensity": 0.9 },
+        { "at": 25.5, "shot": "dutch_tilt" }
+      ]
+    }
+  ]
+}
+```
+
+### Supported Presets (Single Source of Truth in `action-macros.js`)
+- **`shot` presets:** `over_shoulder`, `dutch_tilt`, `whip_pan`, `insert_prop`, `push_in`, `wide_parallax` (plus legacy `wide`, `medium`, `closeup`).
+- **`transition`:** `hard_cut`, `crossfade` (plus legacy `dip`).
+- **`beats[].macro`:** `strike_clash`, `throw_prop`, `recoil_fall`, `kneel_plead`, `grab_prop`, `pass_prop`.
+- **2D VFX Planes (0 AI Images):** Procedural Three.js planes for `SmearGhost`, `SlashArc`, 2-frame `ImpactFlash`, and `GroundDustPuff`.
+
+---
+
+## 6. Offline FFmpeg Cutscene Splicing (Zero Audio Drift)
+
+`render-all.ps1` renders the HD-2D base video at **60fps** (zero `<video>` tags in HyperFrames) and invokes `scripts/splice-cutscenes.mjs`:
+- Normalizes every Flow MP4 to `1920x1080 @ 60fps` and **mutes Flow audio (`-an`)**.
+- Clamps `setpts` playback speed strictly within **`0.75x–1.15x`** (never slow-mo stutters; if a clip at `0.75x` is still shorter than the narration slot, extends cleanly via Slow Ken-Burns from the final frame or `fillMode: "cutback"` to HD-2D base).
+- **Overlay Splicing (NEVER `xfade` trimming):** Composites each cutscene onto the base timeline via `overlay=eof_action=pass:enable='between(t,start,end)'` with `format=yuva420p` + `fade=t=in/out:alpha=1:d=0.25` for `crossfade` (or clean `hard_cut`), keeping `-map 0:a? -c:a copy` so total duration matches narration **100% frame-for-frame**.
+
+### 1-Pass Colab GPU Cinema Renderer (`scripts/pack-colab.mjs` -> `render_colab.ipynb`)
+- For Full-Frame Anime Cinema parts (`all scenes have cast: []`) — in **both `hybrid-i2v` and `all-i2v` modes**, including **native `9:16` (`1080×1920 @ 60fps`) 1–3 Minute Story-Summary All-I2V Shorts (`data/shortXX.json` with `width: 1080, height: 1920`)** — package the project via `node scripts\pack-colab.mjs --project <dir>` and run `render_colab.ipynb` on Google Colab GPU (free T4 or L4).
+- Cell 3 (16:9 parts) and Cell 4 (9:16 Shorts) auto-detect `cast: []` + CUDA and render directly in **1 GPU pass** (`PyTorch CUDA F.grid_sample` + **0-Quota 2.5D Depth Parallax via `Depth Anything V2` (`ENABLE_25D_PARALLAX = True`) with 2-step ray-marching depth displacement & subtle Optical Bokeh DOF** + BT.709 GPU `yuv420p` + `h264_nvenc` at `~50–85fps` on free T4), streaming Veo MP4 clips with `[0.75x–1.15x]` speed clamp + 6% Ken-Burns tail, crisp Thai Title Card overlay (fading at `3.8s` on 9:16 Shorts), golden dust motes, crossfades, live progress/ETA, Auto-Resume, and **0.000s audio drift** (falling back automatically to HyperFrames when any scene has 3D `cast.length > 0`).

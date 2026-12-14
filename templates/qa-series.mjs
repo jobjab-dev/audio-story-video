@@ -49,6 +49,138 @@ const DEFAULT_ACTION_BEATS = new Set([
 const VALID_GAZE = new Set(["left", "right", "center", "up", "down"]);
 const VALID_BEAT_FX = new Set(["shake", "flash"]);
 
+const DEFAULT_V3_ACTION_MACROS = new Set([
+  "strike_clash",
+  "throw_prop",
+  "recoil_fall",
+  "kneel_plead",
+  "grab_prop",
+  "pass_prop"
+]);
+
+const DEFAULT_V3_SHOTS = new Set([
+  "over_shoulder",
+  "dutch_tilt",
+  "whip_pan",
+  "insert_prop",
+  "push_in",
+  "wide_parallax"
+]);
+
+const VALID_FLOW_VIDEO_MODES = new Set(["image_to_video", "ingredients_to_video"]);
+const VALID_FLOW_TIERS = new Set(["standard", "hero"]);
+
+function discoverActionMacros(rootDir) {
+  const macros = new Set(DEFAULT_V3_ACTION_MACROS);
+  const candidates = [
+    path.join(rootDir, "engine-hd2d", "src", "action-macros.js"),
+    path.join(path.dirname(rootDir), "engine-hd2d", "src", "action-macros.js"),
+    path.join(rootDir, ".agents", "skills", "audio-story-video", "templates", "engine-hd2d", "src", "action-macros.js")
+  ];
+  const file = candidates.find((p) => fs.existsSync(p));
+  if (file) {
+    try {
+      const src = fs.readFileSync(file, "utf8");
+      const m = /ACTION_MACRO_NAMES\s*=\s*\[([\s\S]*?)\]/.exec(src);
+      if (m) {
+        const names = [...m[1].matchAll(/["']([a-z0-9_]+)["']/gi)].map((x) => x[1]);
+        if (names.length > 0) {
+          macros.clear();
+          for (const n of names) macros.add(n);
+        }
+      }
+    } catch {
+      // Keep default set
+    }
+  }
+  return macros;
+}
+
+function isHd2dV3Part(data, scenes) {
+  if (data && (data.engine === "hd2d" || data.engine === "hd2d-v3")) return true;
+  for (const s of scenes || []) {
+    if (
+      Array.isArray(s.cast) ||
+      s.insert ||
+      s.videoCutscene ||
+      (s.shot && DEFAULT_V3_SHOTS.has(s.shot)) ||
+      (Array.isArray(s.beats) && s.beats.some((b) => b && b.macro))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function poseExistsOnDisk(rootDir, charId, poseName) {
+  if (!poseName || poseName === "default" || poseName === "idle") return true;
+  const localPath = path.join(rootDir, "assets", "chars", `${charId}_${poseName}.png`);
+  if (fs.existsSync(localPath)) return true;
+  const manifestCandidates = [
+    path.join(rootDir, "asset-library", "manifest.json"),
+    path.join(path.dirname(rootDir), "asset-library", "manifest.json")
+  ];
+  for (const mp of manifestCandidates) {
+    if (!fs.existsSync(mp)) continue;
+    try {
+      const m = JSON.parse(fs.readFileSync(mp, "utf8"));
+      const entry = (m.chars || []).find((c) => c.id === charId);
+      if (entry && entry.poses && entry.poses[poseName]) {
+        const libFile = path.join(path.dirname(mp), entry.poses[poseName]);
+        if (fs.existsSync(libFile)) return true;
+      }
+    } catch {
+      // Ignore parse failure
+    }
+  }
+  return false;
+}
+
+/**
+ * Check 7: Audit flow-queue.json (reject bare Text-to-Video cutscenes & invalid model tiers).
+ */
+export function auditFlowQueue(queuePath) {
+  const report = makeReport();
+  if (!queuePath || !fs.existsSync(queuePath)) {
+    report.info.push("[flow] No flow-queue.json found; skipping Flow queue audit.");
+    return report;
+  }
+  let q;
+  try {
+    q = JSON.parse(fs.readFileSync(queuePath, "utf8"));
+  } catch (err) {
+    report.errors.push(`[flow] Invalid JSON in ${queuePath}: ${err.message}`);
+    return report;
+  }
+  if (!Array.isArray(q.jobs)) {
+    report.errors.push(`[flow] flow-queue.json missing 'jobs' array.`);
+    return report;
+  }
+  let cutsceneCount = 0;
+  for (let i = 0; i < q.jobs.length; i++) {
+    const j = q.jobs[i];
+    const tag = `[flow:jobs[${i}]${j?.id ? `(${j.id})` : ""}]`;
+    if (j?.kind === "cutscenes") {
+      cutsceneCount++;
+      if (!VALID_FLOW_VIDEO_MODES.has(j.mode)) {
+        report.errors.push(
+          `${tag} Bare Text-to-Video is forbidden; mode must be "image_to_video" or "ingredients_to_video" (got "${j.mode || ""}")`
+        );
+      }
+      const hasRef = (Array.isArray(j.references) && j.references.filter(Boolean).length > 0) || Boolean(j.startFrame);
+      if (!hasRef) {
+        report.errors.push(`${tag} Video cutscene missing reference image ('references[]' or 'startFrame')`);
+      }
+      const tier = j.tier || "standard";
+      if (!VALID_FLOW_TIERS.has(tier)) {
+        report.errors.push(`${tag} Invalid video tier "${tier}" (must be "standard" or "hero")`);
+      }
+    }
+  }
+  report.info.push(`[flow] Audited ${q.jobs.length} queue job(s) (${cutsceneCount} video cutscene(s)).`);
+  return report;
+}
+
 function makeReport() {
   return { errors: [], warnings: [], info: [] };
 }
@@ -480,6 +612,9 @@ export function auditScenePart(partPath, ctx = {}) {
   const resolvedCtx = ctx.enums ? ctx : buildSceneContext(ctx.rootDir || path.resolve(path.dirname(absPart), ".."), ctx);
   const { enums, charIds, actionTypes, checkAudio, strict, rootDir } = resolvedCtx;
   const scenes = Array.isArray(data.scenes) ? data.scenes : [];
+  const isV3Hd2d = isHd2dV3Part(data, scenes);
+  const checkPacing = Boolean(ctx.checkPacing || isV3Hd2d);
+  const validMacros = discoverActionMacros(rootDir || path.resolve(path.dirname(absPart), ".."));
 
   if (scenes.length === 0) {
     report.errors.push(`[scene:${label}] No scenes array or empty scenes.`);
@@ -498,6 +633,7 @@ export function auditScenePart(partPath, ctx = {}) {
 
   let prevEnd = 0;
   let sameSigRun = 0;
+  let partBounceCount = 0;
   let prevSig = "";
   let hasMediumOrCloseup = false;
   const distinctMoods = new Set();
@@ -518,23 +654,36 @@ export function auditScenePart(partPath, ctx = {}) {
       if (idx > 0 && Math.abs(start - prevEnd) > 0.05) {
         report.errors.push(`${tag} Continuity gap/overlap: start=${start}, prev.end=${prevEnd} (diff=${(start - prevEnd).toFixed(3)}s)`);
       }
-      if (len <= 0 || len > 20.5) {
+      if (len <= 0 || (!isV3Hd2d && len > 20.5)) {
         report.errors.push(`${tag} Scene length ${len.toFixed(2)}s out of bounds (0 < len <= 20.5s)`);
       }
       prevEnd = end;
     }
 
     // Enum checks (only against enums dynamically discovered from engine/config)
-    if (s.bg !== undefined && enums.bg && enums.bg.size > 0 && !enums.bg.has(s.bg)) {
+    if (s.bg !== undefined && !isV3Hd2d && enums.bg && enums.bg.size > 0 && !enums.bg.has(s.bg)) {
       report.errors.push(`${tag} Unknown bg "${s.bg}"`);
     }
     if (s.cam !== undefined && enums.cam && enums.cam.size > 0 && !enums.cam.has(s.cam)) {
       report.errors.push(`${tag} Unknown cam "${s.cam}"`);
     }
-    if (s.shot !== undefined && enums.shot && enums.shot.size > 0 && !enums.shot.has(s.shot)) {
+    if (
+      s.shot !== undefined &&
+      !DEFAULT_V3_SHOTS.has(s.shot) &&
+      enums.shot &&
+      enums.shot.size > 0 &&
+      !enums.shot.has(s.shot)
+    ) {
       report.errors.push(`${tag} Unknown shot "${s.shot}"`);
     }
-    if (s.transition !== undefined && enums.transition && enums.transition.size > 0 && !enums.transition.has(s.transition)) {
+    if (
+      s.transition !== undefined &&
+      s.transition !== "hard_cut" &&
+      s.transition !== "crossfade" &&
+      enums.transition &&
+      enums.transition.size > 0 &&
+      !enums.transition.has(s.transition)
+    ) {
       report.errors.push(`${tag} Unknown transition "${s.transition}"`);
     }
     if (s.lighting !== undefined && enums.lighting && enums.lighting.size > 0 && !enums.lighting.has(s.lighting)) {
@@ -597,7 +746,7 @@ export function auditScenePart(partPath, ctx = {}) {
       }
     }
 
-    // Mid-scene beats validation (v2)
+    // Mid-scene beats validation (v2 + v3 ACTION_MACROS)
     if (Array.isArray(s.beats)) {
       s.beats.forEach((b, bIdx) => {
         const bTag = `${tag}.beats[${bIdx}]`;
@@ -606,7 +755,8 @@ export function auditScenePart(partPath, ctx = {}) {
           return;
         }
         const at = Number(b.at);
-        if (!Number.isFinite(at) || at < 0 || (Number.isFinite(len) && at >= len)) {
+        const relAt = isV3Hd2d && Number.isFinite(start) && at >= start && at <= end ? at - start : at;
+        if (!Number.isFinite(at) || relAt < 0 || (Number.isFinite(len) && relAt > len + 0.01) || (!isV3Hd2d && relAt >= len)) {
           report.errors.push(`${bTag} beat.at=${b.at} out of bounds (0 <= at < ${len.toFixed(2)})`);
         }
         if (b.char !== undefined) {
@@ -623,6 +773,18 @@ export function auditScenePart(partPath, ctx = {}) {
         if (b.action !== undefined && !actionTypes.has(b.action)) {
           report.errors.push(`${bTag} Unknown beat.action "${b.action}"`);
         }
+        if (b.macro !== undefined && !validMacros.has(b.macro)) {
+          report.errors.push(
+            `${bTag} Unknown beat.macro "${b.macro}" (valid ACTION_MACROS: ${[...validMacros].join(", ")})`
+          );
+        }
+        if (b.pose !== undefined && b.actor && typeof b.actor === "string" && rootDir) {
+          if (!poseExistsOnDisk(rootDir, b.actor, b.pose)) {
+            report.warnings.push(
+              `${bTag} Missing pose file for "${b.actor}_${b.pose}.png" — runtime swapPose will auto-fallback to "idle".`
+            );
+          }
+        }
         if (b.gaze !== undefined && !VALID_GAZE.has(b.gaze)) {
           report.errors.push(`${bTag} Unknown beat.gaze "${b.gaze}"`);
         }
@@ -630,6 +792,80 @@ export function auditScenePart(partPath, ctx = {}) {
           report.errors.push(`${bTag} Unknown beat.fx "${b.fx}"`);
         }
       });
+    }
+
+    // v3 On-Disk Asset Verification (insert, videoCutscene, HD-2D cast poses)
+    if (isV3Hd2d && rootDir) {
+      if (s.insert) {
+        const insJpg = path.join(rootDir, "assets", "inserts", `${s.insert}.jpg`);
+        const insPng = path.join(rootDir, "assets", "inserts", `${s.insert}.png`);
+        if (!fs.existsSync(insJpg) && !fs.existsSync(insPng)) {
+          report.errors.push(`${tag} Missing insert image on disk: assets/inserts/${s.insert}.(jpg|png)`);
+        }
+      }
+      if (s.videoCutscene) {
+        const csFile = typeof s.videoCutscene === "string"
+          ? `${s.videoCutscene}.mp4`
+          : (s.videoCutscene.file || `${s.videoCutscene.id}.mp4`);
+        const csPath = path.isAbsolute(csFile) ? csFile : path.join(rootDir, "assets", "cutscenes", csFile);
+        if (!fs.existsSync(csPath)) {
+          report.errors.push(`${tag} Missing videoCutscene MP4 on disk: ${path.relative(rootDir, csPath)}`);
+        }
+      }
+      for (const ch of s.cast || []) {
+        for (const act of ch.actions || []) {
+          if (act.pose && act.pose !== "default" && !poseExistsOnDisk(rootDir, ch.id, act.pose)) {
+            report.warnings.push(
+              `${tag} Missing pose file "${ch.id}_${act.pose}.png" — runtime will auto-fallback to "idle".`
+            );
+          }
+        }
+      }
+    }
+
+    // Anti-Bounce Camera Guardrail: flag periodic punch_zoom / shake spam
+    if (Array.isArray(s.beats) && s.beats.length > 0) {
+      let bounceCount = 0;
+      for (const b of s.beats) {
+        const bCam = String(b?.cam || "").toLowerCase();
+        if (bCam === "punch_zoom" || bCam === "shake") bounceCount++;
+      }
+      partBounceCount += bounceCount;
+      if (bounceCount >= 2) {
+        report.warnings.push(
+          `[camera-bounce:${label}#${idx + 1}] ${bounceCount} punch_zoom/shake beats in one scene — causes rubber-band bounce; reserve strictly for rare physical impacts and use one-way 2.5D parallax or cam: "reframe".`
+        );
+      }
+    }
+
+    // v3 Studio Pacing Rule: warn if any non-cutscene/non-title span stays static > 6.0s without a Visual Beat or Camera Change
+    if (checkPacing && Number.isFinite(start) && Number.isFinite(end) && len > 6.05 && !s.videoCutscene && !s.cutscene && !s.insert && !s.title) {
+      const eventTimes = [start, end];
+      for (const ct of s.camTrack || []) {
+        const tVal = Number(ct?.at);
+        if (Number.isFinite(tVal) && tVal > start + 0.05 && tVal < end - 0.05) eventTimes.push(tVal);
+      }
+      for (const b of s.beats || []) {
+        const rawAt = Number(b?.at);
+        if (!Number.isFinite(rawAt)) continue;
+        const absAt = rawAt >= start && rawAt <= end ? rawAt : start + rawAt;
+        if (absAt > start + 0.05 && absAt < end - 0.05) eventTimes.push(absAt);
+      }
+      for (const ch of s.cast || []) {
+        for (const act of ch.actions || []) {
+          const tVal = Number(act?.at);
+          if (Number.isFinite(tVal) && tVal > start + 0.05 && tVal < end - 0.05) eventTimes.push(tVal);
+        }
+      }
+      eventTimes.sort((a, b) => a - b);
+      for (let ei = 1; ei < eventTimes.length; ei++) {
+        const gap = eventTimes[ei] - eventTimes[ei - 1];
+        if (gap > 6.05) {
+          report.warnings.push(
+            `[pacing:${label}#${idx + 1}] Static visual hold of ${gap.toFixed(1)}s (>6.0s) between ${eventTimes[ei - 1].toFixed(1)}s..${eventTimes[ei].toFixed(1)}s — add a camera change, swapPose, or ACTION_MACRO beat.`
+          );
+        }
+      }
     }
 
     // Visual Variety tracking
@@ -646,6 +882,13 @@ export function auditScenePart(partPath, ctx = {}) {
       sameSigRun = 1;
     }
   });
+
+  // Anti-Bounce part-level guardrail
+  if (partBounceCount >= 5) {
+    report.warnings.push(
+      `[camera-bounce:${label}] ${partBounceCount} punch_zoom/shake beats in one part — avoid periodic bounce spam; use smooth one-way 2.5D parallax or cam: "reframe".`
+    );
+  }
 
   // last.end vs dur
   const lastEnd = Number(scenes[scenes.length - 1].end);
@@ -1110,7 +1353,7 @@ export function runQa(opts = {}) {
 
   // 3. Scene parts
   const dataDir = path.join(root, "data");
-  const ctx = buildSceneContext(root, { checkAudio: opts.checkAudio, strict });
+  const ctx = buildSceneContext(root, { checkAudio: opts.checkAudio, strict, checkPacing: opts.checkPacing });
   const partsData = [];
 
   if (opts.part) {
@@ -1120,17 +1363,25 @@ export function runQa(opts = {}) {
     const pRes = auditScenePart(path.join(dataDir, partName), ctx);
     mergeReports(report, pRes);
     if (pRes.dur) partsData.push({ part: partName, dur: pRes.dur });
-  } else if (opts.all || (!opts.checkRig && !opts.checkMeta && !opts.checkShorts)) {
+  } else if (opts.all || (!opts.checkRig && !opts.checkMeta && !opts.checkShorts && !opts.checkFlow)) {
     if (fs.existsSync(dataDir)) {
       const partFiles = fs
         .readdirSync(dataDir)
-        .filter((f) => /^part\d+\.json$/i.test(f))
+        .filter((f) => /^part\d+(?:_hd2d)?\.json$/i.test(f))
         .sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0]));
       for (const f of partFiles) {
         const pRes = auditScenePart(path.join(dataDir, f), ctx);
         mergeReports(report, pRes);
         partsData.push({ part: f, dur: pRes.dur });
       }
+    }
+  }
+
+  // 3B. Flow Queue audit (v3)
+  if (opts.checkFlow || opts.all) {
+    const qPath = opts.flowQueue ? path.resolve(opts.flowQueue) : path.join(root, "flow-queue.json");
+    if (opts.checkFlow || fs.existsSync(qPath)) {
+      mergeReports(report, auditFlowQueue(qPath));
     }
   }
 
@@ -1162,6 +1413,9 @@ function parseCliArgs(argv) {
     checkAudio: false,
     checkShorts: false,
     checkDiversity: false,
+    checkFlow: false,
+    checkPacing: false,
+    flowQueue: "",
     strict: false
   };
 
@@ -1175,10 +1429,13 @@ function parseCliArgs(argv) {
     else if (arg === "--check-audio") opts.checkAudio = true;
     else if (arg === "--check-shorts") opts.checkShorts = true;
     else if (arg === "--check-diversity") opts.checkDiversity = true;
+    else if (arg === "--check-flow") opts.checkFlow = true;
+    else if (arg === "--check-pacing") opts.checkPacing = true;
+    else if (arg === "--flow-queue") opts.flowQueue = argv[++i];
     else if (arg === "--strict") opts.strict = true;
     else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: node qa-series.mjs [--root <dir>] [--part 01 | --all] [--check-rig] [--check-meta] [--check-audio] [--check-shorts] [--check-diversity] [--strict]"
+        "Usage: node qa-series.mjs [--root <dir>] [--part 01 | --all] [--check-rig] [--check-meta] [--check-audio] [--check-shorts] [--check-diversity] [--check-flow] [--check-pacing] [--strict]"
       );
       process.exit(0);
     }
