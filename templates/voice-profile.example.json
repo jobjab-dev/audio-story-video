@@ -1,0 +1,16 @@
+{
+  "name": "narrator-default",
+  "engine": "voxcpm2",
+  "model": "openbmb/VoxCPM2",
+  "license": "Apache-2.0",
+  "commercialOk": true,
+  "sampleRate": 48000,
+  "refAudio": "myvoice/narrator_ref.wav",
+  "refText": "วางข้อความภาษาไทยที่ตรงกับเสียงพูดในไฟล์ refAudio ทุกคำ (ความยาวไฟล์ต้นแบบที่แนะนำ 3-10 วินาที ไม่มีเสียงรบกวน)",
+  "cfgValue": 2.0,
+  "inferenceTimesteps": 10,
+  "pauseBetweenSentencesSec": 0.30,
+  "pauseBetweenParagraphsSec": 0.55,
+  "targetLufs": -14,
+  "maxCharsPerChunk": 160
+}

@@ -9,7 +9,7 @@ description: Use when creating a multi-part animated HyperFrames story video fro
 
 Turn any long narrated audio file (1–4+ hours) into a studio-grade animated **HyperFrames** video series by separating the **Brain** (Antigravity writing compact JSON & Flow queues), the **Hands** (0-Token Playwright CDP Google Flow batch runner), and the **Renderer** (reusable HD-2D v3 / Pure SVG engine + offline FFmpeg cutscene splicer & `-14 LUFS` audio master).
 
-> **Progressive Disclosure:** For **Option B v3 (Flagship HD-2D Multi-Pose + Google Flow)**, load [`references/flow-hd2d-v3.md`](references/flow-hd2d-v3.md) at **Step 2** and **Step 4**. For Thai TTS pronunciation locking during **Step 0.5 / Step 7**, load [`references/thai-tts-pronunciation.md`](references/thai-tts-pronunciation.md). For science/STEM topics, load [`references/science-storytelling.md`](references/science-storytelling.md) before scripting.
+> **Progressive Disclosure:** For **Option B v3 (Flagship HD-2D Multi-Pose + Google Flow)**, load [`references/flow-hd2d-v3.md`](references/flow-hd2d-v3.md) at **Step 2** and **Step 4**. For Thai TTS pronunciation locking during **Step 0.5 / Step 7**, load [`references/thai-tts-pronunciation.md`](references/thai-tts-pronunciation.md). For cloned narrator voice synthesis (`openbmb/VoxCPM2`, Apache-2.0, 48 kHz on RunPod GPU), load [`references/voxcpm2-voice-cloning.md`](references/voxcpm2-voice-cloning.md). For science/STEM topics, load [`references/science-storytelling.md`](references/science-storytelling.md) before scripting.
 
 ---
 
@@ -65,10 +65,13 @@ Before creating any art, rigs, or queues, confirm:
 
 ---
 
-## Step 1: Voice-First Gate, Audio Split & One-Time Transcription
+## Step 1: Voice-First Gate, Cloned Narrator Synthesis (`VoxCPM2`), Audio Split & One-Time Transcription
 
-1. **Voice-First Gate:** Never call paid cloud TTS/voice-cloning without quoting total cost and receiving explicit approval; never silently swap in wrong-gender or robotic fallback TTS. Confirm approved master audio first.
-2. Slice into `300s` chunks (`audio/chunks/part01.m4a` .. `partNN.m4a`) via `ffmpeg`.
+1. **Voice-First Gate & Default Cloned Narrator (`openbmb/VoxCPM2`, Apache-2.0, 48 kHz):**
+   - When starting from a script (`script/<story>_tts.txt`) without pre-recorded audio, **default to the user's locked cloned voice profile (`myvoice/voice-profile.json` + `myvoice/narrator_ref.wav`)** via `scripts/generate-voice-voxcpm2.mjs` on RunPod GPU (load [`references/voxcpm2-voice-cloning.md`](references/voxcpm2-voice-cloning.md)).
+   - **Mandatory Cost Quote First:** Always run `node scripts\generate-voice-voxcpm2.mjs --project stories\<slug> --dry-run` to quote total chunks, estimated audio duration, and estimated RunPod THB cost (~5–9 THB / 45-min story; ~0.35 THB / 60s Short) and receive explicit user approval before provisioning GPU. Never silently swap in wrong-gender or robotic fallback TTS (`edge-tts`).
+   - Running `node scripts\generate-voice-voxcpm2.mjs --project stories\<slug>` automatically synthesizes `48 kHz` `-14 LUFS` master audio (`audio/<slug>_full.m4a`) AND slices it into `300s` chunks (`audio/chunks/part01.m4a` .. `partNN.m4a`).
+2. If the user supplied an existing master audio file directly, slice into `300s` chunks (`audio/chunks/part01.m4a` .. `partNN.m4a`) via `ffmpeg`.
 3. Transcribe **once** to `transcripts/parts_compact/partXX.txt` (`start-end|text` local timestamps). Never re-run Whisper if transcripts already exist.
 
 ---
@@ -113,7 +116,7 @@ Before creating any art, rigs, or queues, confirm:
 ```powershell
 # Option B v3 (HD-2D):
 node engine-hd2d\scripts\build-hd2d.mjs . all --fps 60
-node scripts\qa-series.mjs --all --check-flow --check-meta
+node scripts\qa-series.mjs --all --check-flow --check-meta --check-shorts
 
 # Option A / C (SVG / Hybrid):
 node scripts\build-series.mjs all
@@ -123,15 +126,26 @@ node scripts\qa-series.mjs --all --check-rig --check-meta --check-shorts
 
 ---
 
-## Step 6: 0-Token Offline Sequential Rendering & Broadcast Audio Mastering
+## Step 6: 0-Token Cloud GPU Rendering (RunPod Default) & Broadcast Audio Mastering
 
-Never render all parts inline inside the AI chat. Hand off the offline PowerShell command:
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\render-all.ps1 -StartPart 1 -EndPart 12 -Concat -MasterAudio
-```
-- Automatically detects 60fps from `hyperframes.json` and splices any `videoCutscene` entries via `scripts/splice-cutscenes.mjs` (1080p60 muted overlay + `0.75x–1.15x` speed clamp + alpha fade, zero audio drift).
-- **Colab GPU Cinema Fast-Path (Recommended for Laptop Users / Full-Frame `cast: []` Projects):** Run `node scripts\pack-colab.mjs --project <dir>` to generate `project.zip` + `render_colab.ipynb` (1-Pass PyTorch CUDA + NVIDIA `h264_nvenc` at `~55–75fps` on free Colab T4 — **0-Quota GPU 2.5D Depth Parallax + Bokeh DOF + Depth Fog + Theatrical Bloom + Volumetric God Rays + Filmic Color Grading + 35mm Film Grain + Weather Particles + Veo 720p→1080p Sharpen + 2.5D Tail Glide**, Auto-Resume, and 0.000s audio drift).
-- `-MasterAudio` masters voiceover to `-14 LUFS` via `scripts/mix-soundscape.mjs` (optional `-Theme` / `-AudioLib` using real royalty-free files only — zero synthetic SFX).
+Never render all parts inline inside the AI chat. After Flow + Build + Zero-Chrome QA pass, **default directly to RunPod (`scripts/runpod-runner.mjs`)**:
+
+- **#1 Default Renderer — RunPod RTX 4090 / RTX 4000 Ada Auto-Renderer (`scripts/runpod-runner.mjs`, 0 Chrome, Auto-Terminate):**
+  - One-time setup: `node scripts\runpod-runner.mjs --init <RUNPOD_API_KEY>` (saves key to gitignored `.env.runpod` and displays live Community/Secure GPU prices).
+  - Auto-chain right after Step 5 QA passes:
+    ```powershell
+    node scripts\runpod-runner.mjs --project stories\<slug>
+    # Or add --fps 30 (~5–7 min / ~1–2 THB per 50-min story; 60fps = ~10–15 min / ~2–3 THB)
+    ```
+  - Automatically packs `project.zip` + `render_worker.py` via `pack-colab.mjs` (packs every `data/short*.json` `insert` stem and fails fast with `FileNotFoundError` if any still is missing — never silently renders black frames), installs `google-chrome-stable` for crisp HarfBuzz Thai title cards, syncs via existing `rclone` Drive remote (0 egress), selects best available value GPU (`RTX 4090 Comm -> RTX 3090 Comm -> RTX 4000 Ada Comm -> A4500/A4000 -> RTX 4000 Ada Secure`, strictly capped at `$0.60/hr`), creates a RunPod REST API v2 pod with `restarts.terminateOnExit=true` + `stopAt` 2h safety cap, supports `--only <all|long|shorts>` and `--overwrite-remote`, streams live SSE logs, deletes the pod immediately on exit, downloads verified MP4s into `stories\<slug>\renders\`, and automatically runs `ffmpeg blackdetect` on every Short (failing loudly if any mid-video black scene >= 1.2s appears).
+- **Fallback Only — Colab 0-Click (`scripts/colab-runner.mjs`):** Use only if RunPod is out of credits/unavailable or explicitly requested:
+  1. Pack bundle: `node scripts\pack-colab.mjs --project stories\<slug>` -> generates `project.zip` + `render_colab.ipynb` (1-Pass PyTorch CUDA + NVIDIA `h264_nvenc` CQ 22 max 10Mbps, 0-Quota GPU 2.5D Depth Parallax + Bokeh DOF + Depth Fog + Bloom + Volumetric God Rays + Filmic Color Grading + 35mm Grain + Weather Particles + Veo 720p→1080p Sharpen + 2.5D Tail Glide, 0-Click `RCLONE_CONF` Colab Secrets + Auto-Resume, 0.000s audio drift).
+  2. Run `node scripts\colab-runner.mjs --project stories\<slug>` (NEVER bypasses Google Sign-In, OAuth consent, or CAPTCHA — pauses cleanly with `[WAIT_USER]` / `[ACTION_REQUIRED]` if user action is needed). One-time setup per machine: `node scripts\colab-runner.mjs --init-master`.
+- **Fallback Only — Local Sequential Render (`scripts/render-all.ps1`):** Use only when explicitly requested offline:
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts\render-all.ps1 -StartPart 1 -EndPart 12 -Concat -MasterAudio
+  ```
+  Automatically detects 60fps from `hyperframes.json` and splices any `videoCutscene` entries via `scripts/splice-cutscenes.mjs` (1080p60 muted overlay + `0.75x–1.15x` speed clamp + alpha fade, zero audio drift). `-MasterAudio` masters voiceover to `-14 LUFS` via `scripts/mix-soundscape.mjs` (optional `-Theme` / `-AudioLib` using real royalty-free files only — zero synthetic SFX).
 
 ---
 
@@ -141,9 +155,9 @@ powershell -ExecutionPolicy Bypass -File scripts\render-all.ps1 -StartPart 1 -En
 2. **High-CTR Thumbnail (`1280×720` via `templates/thumbnail-template/`):** Gigantic `110–145px` 2–4 word Thai curiosity hook (`<= 12–16` chars/line, zero metadata pills), `65–80%` close-up emotional framing, clear bottom-right timestamp zone (`x > 1060, y > 610`), visually verified once via `read_file`.
 3. **Native `9:16` Shorts (`1080×1920 @ 60fps` — Cliffhanger-Teaser Funnel, NEVER Chop Long Audio):**
    - **No Long-Audio Splicing:** **NEVER** cut/stitch Short voiceovers out of `audio/chunks/part01..partNN.m4a` unless the user explicitly asks to clip a raw excerpt. Accept ONLY:
-     1. **Dedicated `cliffhanger-teaser` Short Script First (Default):** Write a tight, punchy **45–90s** spoken script (`script/<slug>_short01_script.txt`, `~550–1,100` Thai chars, zero stage directions): `0–3s` instant high-stakes hook ➔ 2–3 escalating peak beats ➔ **Hard Cliffhanger before the resolution (NEVER spoil the ending!)** to pull viewers into the full `16:9` video. Run `scripts/prepare-tts-script.mjs` with `pronunciation.json` to produce `script/<slug>_short01_tts.txt`, then **STOP and hand the script to the user** to voice with their approved narrator (`audio/chunks/short01.m4a`, zero `edge-tts`).
+     1. **Dedicated `cliffhanger-teaser` Short Script First (Default):** Write a tight, punchy **45–90s** spoken script (`script/<slug>_short01_script.txt`, `~550–1,100` Thai chars, zero stage directions): `0–3s` instant high-stakes hook ➔ 2–3 escalating peak beats ➔ **Hard Cliffhanger before the resolution (NEVER spoil the ending!)** to pull viewers into the full `16:9` video. Run `scripts/prepare-tts-script.mjs` with `pronunciation.json` to produce `script/<slug>_short01_tts.txt`, then quote `--dry-run` cost (~0.35 THB) and, upon approval, voice directly into `audio/chunks/short01.m4a` using the user's cloned VoxCPM2 narrator (`node scripts\generate-voice-voxcpm2.mjs --project stories\<slug> --in stories\<slug>\script\<slug>_short01_tts.txt --short short01`) — or accept user-recorded audio (zero `edge-tts`).
      2. **User-Supplied Short Audio / External Short:** Use a pre-made Short voiceover or clip supplied by the user.
-   - **Visual Production:** Once approved Short audio is supplied, transcribe once ➔ generate bespoke native `9:16` keyframes (0 credits, locked to `character-bible.json` & `characters/` masters — zero lazy 16:9 crop) ➔ run video generation per user's chosen mode (**Veo 3.1 Lite `all-i2v`** `~5 cr/clip`, **`omni-cinema` Omni 1.2 Flash 720p `3–15s` variable full-video** at `3 cr/s` for `3–10s` & `6 cr/s` for `11–15s`, or `hybrid-i2v`; always quote exact credits first!) ➔ render via `pack-colab.mjs` Cell 4 (Shot-1 vertical Hook Banner fading at `3.6–4.2s`, subtitles OFF by default, 0.000s audio drift). Optional still-illustrated or SVG Shorts only if explicitly requested.
+   - **Visual Production & Mandatory Zero-Black-Frame Gate:** Once approved Short audio is supplied, transcribe once ➔ generate bespoke native `9:16` keyframes (0 credits, locked to `character-bible.json` & `characters/` masters — zero lazy 16:9 crop) ➔ run video generation per user's chosen mode (**Veo 3.1 Lite `all-i2v`** `~5 cr/clip`, **`omni-cinema` Omni 1.2 Flash 720p `3–15s` variable full-video** at `3 cr/s` for `3–10s` & `6 cr/s` for `11–15s`, or `hybrid-i2v`; always quote exact credits first!) ➔ verify every `data/short*.json` `insert`, `videoCutscene`, and `audio` on disk via `node scripts\qa-series.mjs --check-shorts` BEFORE rendering ➔ render via RunPod (`node scripts\runpod-runner.mjs --project stories\<slug> --only shorts`) with Shot-1 vertical Thai Hook Banner fading at `3.6–4.2s`, subtitles OFF by default, 0.000s audio drift ➔ **NEVER publish a Short until `ffmpeg blackdetect` reports 0 mid-video black scenes** (enforced automatically by both `runpod-runner.mjs` and `publisher/publish.mjs`) AND sample frames are visually verified. Optional still-illustrated or SVG Shorts only if explicitly requested.
 4. **`YOUTUBE_METADATA.md`:**
    - 3 title options + all Short titles strictly **`<= 95` UTF-16 chars** (including ` #Shorts`).
    - Strictly separate `## คำอธิบายคลิป YouTube` (with exact cumulative `00:00` Chapters) and `## คำอธิบายคลิปยาว Facebook` (2–4 punchy lines, **ZERO `00:00` timestamps**).
