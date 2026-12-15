@@ -107,8 +107,29 @@ To guarantee **100% character face and costume consistency** across a 1–4 hour
    - **MANDATORY:** `mode` MUST be `"image_to_video"` or `"ingredients_to_video"`, with non-empty `references[]` (approved master character + backdrop) or `startFrame` (still keyframe first, then video prompt specifying camera, subject motion, environment, and constraints).
    - **FORBIDDEN:** Bare `text_to_video` without image references — `flow-runner.mjs` and `qa-series.mjs --check-flow` hard-reject it to prevent character face drift.
 3. **Model Tier Routing (`tier`):**
-   - `"tier": "standard"` (**Veo 3.1 Lite / Lower Priority**): Default for general action/transition cutscenes.
-   - `"tier": "hero"` (**Veo Fast / Quality**): Strictly reserved for the **Micro-Hook (`0:00–0:10`)** and **2–3 peak climax shots** per film.
+   - `"tier": "standard"` (**Veo 3.1 Lite / Lower Priority**, `~5 credits/clip`): Default for general action/transition cutscenes (`hybrid-i2v` / `all-i2v`).
+   - `"tier": "hero"` (**Veo 3.1 Fast / Quality**, `~20 credits/clip`): Reserved for the **Micro-Hook (`0:00–0:10`)** and **2–3 peak climax shots** per film.
+   - `"tier": "omni_flash"` (**Omni 1.2 Flash `720p`**, variable **`durationSec: 3..15`**): Flagship **Full-Video `omni-cinema`** mode (works for BOTH `9:16` Reels/Shorts and `16:9` long-form videos) with uncapped credit budget for maximum visual quality & uninterrupted storytelling.
+     - **Exact Credit Formula (Enforced in `flow-runner.mjs --dry-run` & `qa-series.mjs --check-flow`):**
+       - Seconds **`3–10`**: **`3 credits / second`** (`3s=9`, `4s=12`, `5s=15`, `6s=18`, `7s=21`, `8s=24`, `9s=27`, `10s=30`)
+       - Seconds **`11–15`**: **`6 credits / second`** for each second above 10s (`30 + 6 * (sec - 10)` -> `11s=36`, `12s=42`, `13s=48`, `14s=54`, **`15s=60`**)
+     - **Context-Matched Duration Sizing:** Match `durationSec` strictly to the narrated beat (`3–5s` punchy hooks/twists, `6–10s` core dialogue/story beats at optimal `3 cr/s`, `11–15s` uninterrupted epic/emotional single takes). Always quote per-scene and total credits for explicit user approval before running Phase 3!
+     - Example `omni_flash` queue job:
+       ```json
+       {
+         "id": "p1_s01_omni",
+         "phase": 3,
+         "kind": "cutscenes",
+         "mode": "image_to_video",
+         "tier": "omni_flash",
+         "durationSec": 12,
+         "aspectRatio": "16:9",
+         "startFrame": "assets/raw_flow/inserts/p1_s01.jpg",
+         "references": ["characters/sri_hero_child.png"],
+         "prompt": "Continuous 12-second theatrical cinema shot matching the narrated beat...",
+         "output": "assets/raw_flow/cutscenes/cs-p1-01.mp4"
+       }
+       ```
 
 ### Example `flow-queue.json` (v3.0)
 
@@ -239,7 +260,8 @@ Apply these million-subscriber editing rules when authoring `data/partXX.json`:
    - **Fresh Flow Project Per Part/Short (`--new-project` / `--project-per-part`):** Always start each Part or Short in a fresh Google Flow project so the project grid stays lightweight (~30–40 tiles instead of 300+), avoiding DOM slowdown and bloated asset pickers.
    - **Mandatory Video Motion Mode Choice (Ask User at Step 0 + Quote Credits Before Phase 3 Video Jobs):**
      - **`hybrid-i2v` (Selective Image-to-Video — Default / Credit-Saver):** Opening Micro-Hook (`0:00–0:08`) ALWAYS uses Image-to-Video (`videoCutscene`), plus **2–4 selective Image-to-Video clips per 5-minute part** (`mode: "image_to_video"`, `tier: "standard"` Veo 3.1 Lite, `5 credits/clip`, `~15–25 credits/part`) on peak emotional/magic/action highlights. All remaining scenes animate at 60fps with **smooth one-way 0-Quota GPU 2.5D Depth Parallax + Optical Bokeh DOF** across 9 camera moves (`push-in`, `pull-out`, `pan-left/right`, `tilt-up/down`, `ken-burns-left/right`, `dramatic-zoom`), optional one-way `cam: "reframe"`, particles & glow. Reserve `punch_zoom` / `shake` **strictly** for rare genuine physical impacts (max 1–2 per 5-min part).
-     - **`all-i2v` (Full AI Drama — Image-to-Video on EVERY Scene):** Generate 0-credit Full-Frame 16:9 Anime keyframes for **every scene** first (so Phase 1 character faces & art style stay 100% locked), then run `image_to_video` (Veo 3.1 Lite, `~5 credits/scene`) on **every scene** to produce a fully animated AI drama. Always quote total credit count and wait for explicit user approval before running Phase 3 video jobs.
+     - **`all-i2v` (Full AI Drama — Veo 3.1 Lite on EVERY Scene):** Generate 0-credit Full-Frame 16:9 keyframes for **every scene** first (so Phase 1 character faces & art style stay 100% locked), then run `image_to_video` (Veo 3.1 Lite, `~5 credits/scene`) on **every scene** to produce a fully animated AI drama. Always quote total credit count and wait for explicit user approval before running Phase 3 video jobs.
+     - **`omni-cinema` (Omni 1.2 Flash 720p Full-Video Cinema — Max Quality / Uncapped Credits, `9:16` Reels OR `16:9` Long-Form):** Pure video on **EVERY scene** using `"tier": "omni_flash"` + integer `"durationSec": 3..15` matched tightly to each narrated beat (zero static fills, zero forced 8s Veo cuts). Supports both `image_to_video` (StartFrame keyframe) and `ingredients_to_video` (locked Character + Location masters). `pack-colab.mjs` streams variable `3–15s` clips seamlessly with `unsharp=3:3:0.45`, Cinema Post-Processing, and 0.000s audio drift. Always quote exact credits (`3–10s = 3 cr/s`, `11–15s = 30 + 6*(s-10) cr`, `15s = 60 cr`) and obtain explicit user approval before running Phase 3!
    - **Shot Density & Flow Daily Quota Presets (User-Selected at Step 0 — NEVER Hardcode, ZERO Duplicate Scene Reuse!):**
      Google Flow enforces a dynamic rolling daily image cap per model/account (especially on 2K multi-reference Nano Banana 3). Always quote estimated total images + expected Flow days at Step 0 and let the user choose. **Never repeat/reuse the same still image across different scenes** — keep motion alive every 4–6s purely through fewer context-anchored shots + camera reframing `beats[]`:
 

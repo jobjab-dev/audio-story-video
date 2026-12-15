@@ -68,7 +68,19 @@ const DEFAULT_V3_SHOTS = new Set([
 ]);
 
 const VALID_FLOW_VIDEO_MODES = new Set(["image_to_video", "ingredients_to_video"]);
-const VALID_FLOW_TIERS = new Set(["standard", "hero"]);
+const VALID_FLOW_TIERS = new Set(["standard", "hero", "omni_flash"]);
+
+function estimateFlowVideoCredits(job) {
+  if (!job || job.kind !== "cutscenes") return 0;
+  const tier = job.tier || "standard";
+  if (tier === "omni_flash") {
+    const rawDur = Number(job.durationSec ?? job.duration ?? 8);
+    const sec = Math.max(3, Math.min(15, Math.round(rawDur)));
+    return sec <= 10 ? sec * 3 : 30 + (sec - 10) * 6;
+  }
+  if (tier === "hero") return 20;
+  return 5;
+}
 
 function discoverActionMacros(rootDir) {
   const macros = new Set(DEFAULT_V3_ACTION_MACROS);
@@ -240,6 +252,10 @@ export function auditFlowQueue(queuePath) {
   const CHILD_PROMPT_RE = /\b(?:little boy|young boy|small child|young child)\b|เด็กชาย|วัยเด็ก/i;
 
   let cutsceneCount = 0;
+  let totalVideoCredits = 0;
+  let omniClips = 0;
+  let omniSec = 0;
+  let omniCredits = 0;
   for (let i = 0; i < q.jobs.length; i++) {
     const j = q.jobs[i];
     const tag = `[flow:jobs[${i}]${j?.id ? `(${j.id})` : ""}]`;
@@ -256,7 +272,24 @@ export function auditFlowQueue(queuePath) {
       }
       const tier = j.tier || "standard";
       if (!VALID_FLOW_TIERS.has(tier)) {
-        report.errors.push(`${tag} Invalid video tier "${tier}" (must be "standard" or "hero")`);
+        report.errors.push(`${tag} Invalid video tier "${tier}" (must be "standard", "hero", or "omni_flash")`);
+      }
+      if (tier === "omni_flash") {
+        const rawDur = j.durationSec ?? j.duration;
+        const durNum = Number(rawDur);
+        if (rawDur === undefined || !Number.isInteger(durNum) || durNum < 3 || durNum > 15) {
+          report.errors.push(
+            `${tag} omni_flash job requires integer durationSec between 3 and 15 (got "${rawDur ?? ""}")`
+          );
+        } else {
+          const cr = estimateFlowVideoCredits(j);
+          omniClips++;
+          omniSec += durNum;
+          omniCredits += cr;
+          totalVideoCredits += cr;
+        }
+      } else if (VALID_FLOW_TIERS.has(tier)) {
+        totalVideoCredits += estimateFlowVideoCredits(j);
       }
     }
 
@@ -332,7 +365,10 @@ export function auditFlowQueue(queuePath) {
     }
   }
 
-  report.info.push(`[flow] Audited ${q.jobs.length} queue job(s) (${cutsceneCount} video cutscene(s)).`);
+  const creditSummary = cutsceneCount > 0
+    ? `, est. ${totalVideoCredits} credits${omniClips > 0 ? `; omni_flash: ${omniClips} clip(s) / ${omniSec}s = ${omniCredits} credits` : ""}`
+    : "";
+  report.info.push(`[flow] Audited ${q.jobs.length} queue job(s) (${cutsceneCount} video cutscene(s)${creditSummary}).`);
   return report;
 }
 

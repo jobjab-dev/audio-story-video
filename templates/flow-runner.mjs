@@ -22,7 +22,27 @@ const __dirname = path.dirname(__filename);
 
 const VALID_KINDS = new Set(["master_char", "char_poses", "bgs", "inserts", "cutscenes"]);
 const VALID_VIDEO_MODES = new Set(["image_to_video", "ingredients_to_video"]);
-const VALID_TIERS = new Set(["standard", "hero"]);
+const VALID_TIERS = new Set(["standard", "hero", "omni_flash"]);
+
+/**
+ * Estimate Google Flow credit cost for a single video cutscene job:
+ * - standard (Veo 3.1 Lite): ~5 credits/clip
+ * - hero (Veo 3.1 Fast): ~20 credits/clip
+ * - omni_flash (Omni 1.2 Flash 720p, 3–15s):
+ *     3–10s -> 3 credits/sec (10s = 30 cr)
+ *     11–15s -> 30 + 6 credits/sec above 10s (15s = 60 cr)
+ */
+export function estimateVideoJobCredits(job) {
+  if (!job || job.kind !== "cutscenes") return 0;
+  const tier = job.tier || "standard";
+  if (tier === "omni_flash") {
+    const rawDur = Number(job.durationSec ?? job.duration ?? 8);
+    const sec = Math.max(3, Math.min(15, Math.round(rawDur)));
+    return sec <= 10 ? sec * 3 : 30 + (sec - 10) * 6;
+  }
+  if (tier === "hero") return 20;
+  return 5;
+}
 const JITTER_MIN_MS = 15_000;
 const JITTER_MAX_MS = 30_000;
 const COOLDOWN_EVERY = 15;
@@ -119,7 +139,16 @@ export function validateQueue(queue) {
       }
       const tier = j.tier || "standard";
       if (!VALID_TIERS.has(tier)) {
-        errors.push(`${tag}: invalid video 'tier' "${tier}" (must be "standard" or "hero").`);
+        errors.push(`${tag}: invalid video 'tier' "${tier}" (must be "standard", "hero", or "omni_flash").`);
+      }
+      if (tier === "omni_flash") {
+        const rawDur = j.durationSec ?? j.duration;
+        const durNum = Number(rawDur);
+        if (rawDur === undefined || !Number.isInteger(durNum) || durNum < 3 || durNum > 15) {
+          errors.push(
+            `${tag}: omni_flash job requires integer 'durationSec' between 3 and 15 (got "${rawDur ?? ""}").`
+          );
+        }
       }
     }
 
@@ -202,18 +231,26 @@ export function resolveJobsForRun(queue, state, opts = {}) {
 export function computeDryRunSummary(queue, resolved) {
   const byPhase = { 1: 0, 2: 0, 3: 0 };
   const byKind = { master_char: 0, char_poses: 0, bgs: 0, inserts: 0, cutscenes: 0 };
-  const videoTiers = { standard: 0, hero: 0 };
+  const videoTiers = { standard: 0, hero: 0, omni_flash: 0 };
+  const estimatedCredits = { standard: 0, hero: 0, omni_flash: 0, total: 0 };
 
   let totalImages = 0;
   let totalVideos = 0;
+  let omniFlashSeconds = 0;
 
   for (const job of resolved.selected) {
     byPhase[job.phase] = (byPhase[job.phase] || 0) + 1;
     byKind[job.kind] = (byKind[job.kind] || 0) + 1;
     if (job.kind === "cutscenes") {
       totalVideos++;
-      const tier = job.tier === "hero" ? "hero" : "standard";
+      const tier = job.tier === "omni_flash" ? "omni_flash" : job.tier === "hero" ? "hero" : "standard";
       videoTiers[tier]++;
+      const cr = estimateVideoJobCredits(job);
+      estimatedCredits[tier] += cr;
+      estimatedCredits.total += cr;
+      if (tier === "omni_flash") {
+        omniFlashSeconds += Math.max(3, Math.min(15, Math.round(Number(job.durationSec ?? job.duration ?? 8))));
+      }
     } else {
       totalImages++;
     }
@@ -238,6 +275,8 @@ export function computeDryRunSummary(queue, resolved) {
     totalImages,
     totalVideos,
     videoTiers,
+    omniFlashSeconds,
+    estimatedCredits,
     cooldownBreaks: cooldownCount,
     estimatedMinutes
   };
@@ -252,7 +291,12 @@ function printSummary(summary, phaseLabel) {
   console.log(`  Phase 3 (bg/ins/vid)  : ${summary.byPhase[3]} job(s)`);
   console.log(`  ------------------------------------------------------`);
   console.log(`  Still Images          : ${summary.totalImages}  (master=${summary.byKind.master_char}, poses=${summary.byKind.char_poses}, bgs=${summary.byKind.bgs}, inserts=${summary.byKind.inserts})`);
-  console.log(`  Video Cutscenes (MP4) : ${summary.totalVideos}  (standard=${summary.videoTiers.standard}, hero=${summary.videoTiers.hero})`);
+  console.log(`  Video Cutscenes (MP4) : ${summary.totalVideos}  (standard=${summary.videoTiers.standard}, hero=${summary.videoTiers.hero}, omni_flash=${summary.videoTiers.omni_flash})`);
+  if (summary.totalVideos > 0) {
+    const cr = summary.estimatedCredits || { standard: 0, hero: 0, omni_flash: 0, total: 0 };
+    const omniNote = summary.videoTiers.omni_flash > 0 ? `, omni_flash=${cr.omni_flash} cr/${summary.omniFlashSeconds}s` : "";
+    console.log(`  Estimated Credits     : ${cr.total} cr  (standard=${cr.standard}, hero=${cr.hero}${omniNote})`);
+  }
   console.log(`  Skipped (already done): ${summary.skippedDoneCount}`);
   console.log(`  Delete-to-Retry queue : ${summary.deleteToRetryCount}`);
   console.log(`  Guardrails            : Sequential 1-tab CDP | 15-30s jitter | 2-3m rest x${summary.cooldownBreaks}`);
@@ -1061,12 +1105,69 @@ async function ensureAgentModeOff(page) {
   }
 }
 
+async function selectOmniDuration(page, wantSec) {
+  const secRe = new RegExp(`^${wantSec}\\s*(?:วินาที|s|sec)\\b`, "i");
+  // 1. Direct radio button (e.g. "6 วินาที" / "6s")
+  const radios = page.locator(".cdk-overlay-container button[role='radio']");
+  const rc = await radios.count().catch(() => 0);
+  for (let i = 0; i < rc; i++) {
+    const b = radios.nth(i);
+    const t = (await b.innerText().catch(() => "")).replace(/\s+/g, " ").trim();
+    if (secRe.test(t) && (await b.isVisible().catch(() => false))) {
+      if ((await b.getAttribute("aria-checked")) !== "true") {
+        await b.click({ timeout: 3000, force: true });
+        await sleep(300);
+      }
+      return true;
+    }
+  }
+  // 2. Duration dropdown menu trigger inside settings popover
+  const durTriggers = page.locator(
+    ".cdk-overlay-container button[aria-label*='ความยาว' i], .cdk-overlay-container button[aria-label*='duration' i], .cdk-overlay-container button:has-text('วินาที')"
+  );
+  const dtc = await durTriggers.count().catch(() => 0);
+  for (let i = 0; i < dtc; i++) {
+    const trig = durTriggers.nth(i);
+    if (!(await trig.isVisible().catch(() => false))) continue;
+    const cur = (await trig.innerText().catch(() => "")).replace(/\s+/g, " ").trim();
+    if (secRe.test(cur)) return true;
+    await trig.click({ timeout: 3000, force: true }).catch(() => {});
+    await sleep(350);
+    const opts = page.locator(".cdk-overlay-container [role='menuitem'], .cdk-overlay-container [role='option'], .cdk-overlay-container button.mat-mdc-menu-item");
+    const oc = await opts.count().catch(() => 0);
+    for (let j = 0; j < oc; j++) {
+      const o = opts.nth(j);
+      const ot = (await o.innerText().catch(() => "")).replace(/\s+/g, " ").trim();
+      if (secRe.test(ot) && (await o.isVisible().catch(() => false))) {
+        await o.click({ timeout: 3000, force: true });
+        await sleep(300);
+        return true;
+      }
+    }
+  }
+  // 3. Range slider input (min=3 max=15)
+  const slider = page.locator(".cdk-overlay-container input[type='range']").first();
+  if ((await slider.count().catch(() => 0)) > 0 && (await slider.isVisible().catch(() => false))) {
+    await slider.evaluate((el, val) => {
+      el.value = String(val);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }, wantSec);
+    await sleep(300);
+    return true;
+  }
+  return false;
+}
+
 async function configureDirectUi(page, job, uiState) {
   const isVideo = job.kind === "cutscenes";
   const aspect = job.aspectRatio || "16:9";
   const tier = isVideo ? (job.tier || "standard") : "nano";
   const subMode = isVideo ? (job.mode === "ingredients_to_video" ? "ingredients" : "frames") : "image";
-  const sig = `${isVideo ? "vid" : "img"}|${subMode}|${aspect}|${tier}`;
+  const wantSec = isVideo && tier === "omni_flash"
+    ? Math.max(3, Math.min(15, Math.round(Number(job.durationSec ?? job.duration ?? 8))))
+    : 0;
+  const sig = `${isVideo ? "vid" : "img"}|${subMode}|${aspect}|${tier}${wantSec ? `|${wantSec}s` : ""}`;
   if (uiState.sig === sig) return;
 
   const trig = page.locator("button.settings-trigger-button, button[aria-label='ทริกเกอร์การตั้งค่า']").first();
@@ -1102,10 +1203,15 @@ async function configureDirectUi(page, job, uiState) {
     await clickRadioText(subMode === "ingredients" ? /องค์ประกอบ|Ingredients/i : /เฟรม|Frames/i);
     await clickRadioText(aspect === "9:16" ? /9:16/ : /16:9/);
 
-    // Select Veo 3.1 - Lite (standard) or Veo 3.1 - Fast (hero)
+    // Select Veo 3.1 - Lite (standard), Veo 3.1 - Fast (hero), or Omni 1.2 Flash (omni_flash)
     const modelBtn = page.locator(".cdk-overlay-container button[aria-label='เลือกกลุ่มผลิตภัณฑ์โมเดล'], .cdk-overlay-container button[aria-label*='Model' i]").first();
     if ((await modelBtn.count()) > 0 && (await modelBtn.isVisible().catch(() => false))) {
-      const wantModel = tier === "hero" ? /Veo 3\.1\s*-\s*Fast/i : /Veo 3\.1\s*-\s*Lite/i;
+      const wantModel =
+        tier === "omni_flash"
+          ? /Omni\s*1\.2\s*[-]?\s*Flash/i
+          : tier === "hero"
+            ? /Veo 3\.1\s*-\s*Fast/i
+            : /Veo 3\.1\s*-\s*Lite/i;
       const curModel = (await modelBtn.innerText().catch(() => "")).trim();
       if (!wantModel.test(curModel)) {
         await modelBtn.click({ timeout: 3000, force: true });
@@ -1117,11 +1223,20 @@ async function configureDirectUi(page, job, uiState) {
           const mt = (await mi.innerText().catch(() => "")).trim();
           if (wantModel.test(mt) && (await mi.isVisible().catch(() => false))) {
             await mi.click({ timeout: 3000, force: true });
-            await sleep(400);
+            await sleep(450);
             break;
           }
         }
       }
+    }
+
+    if (tier === "omni_flash") {
+      await clickRadioText(/720p/i);
+      const okDur = await selectOmniDuration(page, wantSec);
+      if (!okDur) {
+        throw new Error(`Failed to set Omni 1.2 Flash duration to ${wantSec}s (refusing to risk wrong credit spend)`);
+      }
+      console.log(`  [DIRECT-UI] Omni 1.2 Flash 720p duration=${wantSec}s (est. ${estimateVideoJobCredits(job)} credits)`);
     }
 
     const okX1 = await clickRadioText("x1", true);
@@ -1789,6 +1904,7 @@ async function runDirectPipeline(page, selectors, jobs, baseDir, state, statePat
         const refAspect = job.aspectRatio || "16:9";
         const refTier = job.tier || "standard";
         const refMode = job.mode || "image_to_video";
+        const refDur = refTier === "omni_flash" ? Number(job.durationSec ?? job.duration ?? 8) : 0;
         while (
           batch.length < maxVidConc &&
           i + 1 < jobs.length &&
@@ -1796,7 +1912,8 @@ async function runDirectPipeline(page, selectors, jobs, baseDir, state, statePat
           getPartGroup(jobs[i + 1]) === partGroup &&
           (jobs[i + 1].aspectRatio || "16:9") === refAspect &&
           (jobs[i + 1].tier || "standard") === refTier &&
-          (jobs[i + 1].mode || "image_to_video") === refMode
+          (jobs[i + 1].mode || "image_to_video") === refMode &&
+          ((jobs[i + 1].tier || "standard") !== "omni_flash" || Number(jobs[i + 1].durationSec ?? jobs[i + 1].duration ?? 8) === refDur)
         ) {
           i++;
           batch.push(jobs[i]);
