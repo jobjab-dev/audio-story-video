@@ -50,7 +50,46 @@ export const BUILTIN_THAI_TTS_FIXES = Object.freeze({
   "ร.1": "รัชชะกานที่หนึ่ง",
   "พ.ศ.": "พุดทะสักกะหลาด ",
   "ค.ศ.": "คริดตะสักกะหลาด ",
-  "ฯลฯ": "ละ"
+  "ฯลฯ": "ละ",
+  // Safe compound "ทาส" (slave) fixes — never touches "ทาสี" (paint) or "ทาสา"
+  "กระท่อมทาส": "กระท่อมทาด",
+  "ทาสรับใช้": "ทาดรับใช้",
+  "เป็นทาส": "เป็นทาด",
+  "บ่าวทาส": "บ่าวทาด",
+  "หรือทาส": "หรือทาด",
+  // Common Thai reduplicatives (ไม้ยมก ๆ) expanded deterministically for neural TTS
+  "ค่อยๆ": "ค่อยค่อย",
+  "ใกล้ๆ": "ใกล้ใกล้",
+  "เรื่อยๆ": "เรื่อยเรื่อย",
+  "สดๆ": "สดสด",
+  "ดิบๆ": "ดิบดิบ",
+  "หยาบๆ": "หยาบหยาบ",
+  "เรียบๆ": "เรียบเรียบ",
+  "อ่อนๆ": "อ่อนอ่อน",
+  "ง่ายๆ": "ง่ายง่าย",
+  "แท้ๆ": "แท้แท้",
+  "แคบๆ": "แคบแคบ",
+  "จริงๆ": "จริงจริง",
+  "แน่ๆ": "แน่แน่",
+  "เฉยๆ": "เฉยเฉย",
+  "เบาๆ": "เบาเบา",
+  "ใดๆ": "ใดใด",
+  "ลึกๆ": "ลึกลึก",
+  "จางๆ": "จางจาง",
+  "ต่างๆ": "ต่างต่าง",
+  "ดีๆ": "ดีดี",
+  "ดวงๆ": "ดวงดวง",
+  "ลิบๆ": "ลิบลิบ",
+  "เสี่ยงๆ": "เสี่ยงเสี่ยง",
+  "จ้ำๆ": "จ้ำจ้ำ",
+  "ลอยๆ": "ลอยลอย",
+  "เล็กๆ": "เล็กเล็ก",
+  "น้อยๆ": "น้อยน้อย",
+  "ช้าๆ": "ช้าช้า",
+  "เร็วๆ": "เร็วเร็ว",
+  "เงียบๆ": "เงียบเงียบ",
+  "สบายๆ": "สบายสบาย",
+  "อื่นๆ": "อื่นอื่น"
 });
 
 function escapeRegExp(str) {
@@ -119,6 +158,17 @@ export function prepareTtsScript(sourceText, customDict = {}, opts = {}) {
     }
   }
 
+  if (useBuiltins) {
+    let naCount = 0;
+    text = text.replace(/(^|\s)ณ(\s)/g, (_, pre, post) => {
+      naCount++;
+      return `${pre}นะ${post}`;
+    });
+    if (naCount > 0) {
+      stats.push({ from: " ณ ", to: " นะ ", count: naCount });
+    }
+  }
+
   // Collapse accidental double spaces introduced by abbreviation expansions while preserving newlines
   text = text.replace(/[^\S\r\n]{2,}/g, " ");
   return { text, stats, mergedDict: merged };
@@ -157,11 +207,22 @@ export function auditTtsText(ttsText, opts = {}) {
 
   const trickyThai = new Map();
   const thaiTokenRe = /[\u0E00-\u0E7F]{3,}/g;
-  const trickyClusterRe = /(?:ฤๅ|ฤ|์|ฐ|ฑ|ฒ|พราหม|กษัตร|จักร|โครพ|ศร|ทร)/;
+  const trickyClusterRe = /(?:ฤๅ|ฤ|์|ฐ|ฑ|ฒ|พราหม|กษัตร|จักร|โครพ|ศร|ทร|ๆ|สวรรค์|ยักษ์|สาส์น|อำมาตย์|พินาศ|วิเศษ|โกรธ)/;
   for (const m of text.matchAll(thaiTokenRe)) {
     const tok = m[0];
     if (ignoreSet.has(tok) || mappedTargets.has(tok)) continue;
-    if (trickyClusterRe.test(tok)) {
+    if (trickyClusterRe.test(tok) || /(?:ทาส(?![ีา])|พิษ)/.test(tok)) {
+      trickyThai.set(tok, (trickyThai.get(tok) || 0) + 1);
+    }
+  }
+  const naMatches = text.match(/(?:^|\s)ณ(?=\s|$)/g);
+  if (naMatches && naMatches.length > 0 && !ignoreSet.has("ณ")) {
+    trickyThai.set("ณ", (trickyThai.get("ณ") || 0) + naMatches.length);
+  }
+  const standaloneTraps = text.match(/(?:ทาส(?![ีา])|พิษ)/g);
+  if (standaloneTraps) {
+    for (const tok of standaloneTraps) {
+      if (ignoreSet.has(tok) || mappedTargets.has(tok)) continue;
       trickyThai.set(tok, (trickyThai.get(tok) || 0) + 1);
     }
   }

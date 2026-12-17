@@ -256,9 +256,32 @@ export function auditFlowQueue(queuePath) {
   let omniClips = 0;
   let omniSec = 0;
   let omniCredits = 0;
+  let insertCount = 0;
+  let insertWithLocCount = 0;
+  const locRefCounts = new Map();
   for (let i = 0; i < q.jobs.length; i++) {
     const j = q.jobs[i];
     const tag = `[flow:jobs[${i}]${j?.id ? `(${j.id})` : ""}]`;
+    const isStill = j?.kind === "inserts" || j?.kind === "bgs";
+    if (isStill) {
+      const stillRefs = Array.isArray(j?.references) ? j.references.filter(Boolean) : [];
+      if (stillRefs.length > 3) {
+        report.errors.push(
+          `[flow:max-refs] ${tag} Attaches ${stillRefs.length} references (Google Flow Nano Banana max is 3 ref chips per still).`
+        );
+      }
+      if (j?.kind === "inserts") {
+        insertCount++;
+        const locRefs = stillRefs.filter((r) => /(^|[\\/])locations[\\/]/i.test(String(r)));
+        if (locRefs.length > 0) {
+          insertWithLocCount++;
+          for (const lr of locRefs) {
+            const lb = path.basename(String(lr));
+            locRefCounts.set(lb, (locRefCounts.get(lb) || 0) + 1);
+          }
+        }
+      }
+    }
     if (j?.kind === "cutscenes") {
       cutsceneCount++;
       if (!VALID_FLOW_VIDEO_MODES.has(j.mode)) {
@@ -347,6 +370,24 @@ export function auditFlowQueue(queuePath) {
           );
         }
       }
+    }
+  }
+
+  // Check Location-Ref Overuse (Nano Banana copies identical room geometry/angle when locations/*.png is spammed)
+  if (insertCount >= 6) {
+    const maxSingleLoc = Math.max(3, Math.ceil(insertCount * 0.15));
+    const maxTotalLoc = Math.ceil(insertCount * 0.30);
+    for (const [locFile, cnt] of locRefCounts.entries()) {
+      if (cnt > maxSingleLoc) {
+        report.errors.push(
+          `[flow:loc-ref-overuse] Location ref "${locFile}" attached to ${cnt}/${insertCount} stills (max ${maxSingleLoc}) — Nano Banana clones identical room geometry/angle across shots! Restrict locations/*.png to 1–2 Wide Establishing Shots per place and use character-only or 0-ref prompts for all other angles & concepts.`
+        );
+      }
+    }
+    if (insertWithLocCount > maxTotalLoc) {
+      report.errors.push(
+        `[flow:loc-ref-overuse] ${insertWithLocCount}/${insertCount} stills (>30%) attach locations/*.png refs — strip locations/*.png from close-ups, medium shots, outdoor scenes, and concept cutaways.`
+      );
     }
   }
 
@@ -1141,14 +1182,74 @@ export function auditScenePart(partPath, ctx = {}) {
 }
 
 /**
- * Check 4: Verify build/shortXX/ duration sync (data.js, index.html, hyperframes.json) + zero CDN URLs.
+ * Check 4: Verify build/shortXX/ duration sync + data/shortXX.json assets (audio, inserts, cutscenes) + zero CDN URLs.
  */
 export function auditShortsSync(rootDir) {
   const report = makeReport();
   const root = path.resolve(rootDir || ".");
   const buildDir = path.join(root, "build");
+  const dataDir = path.join(root, "data");
+
+  // 4a. Audit GPU-Cinema / All-I2V data/shortXX.json files (audio + every insert & videoCutscene on disk)
+  let jsonShortCount = 0;
+  if (fs.existsSync(dataDir)) {
+    const shortJsons = fs
+      .readdirSync(dataDir)
+      .filter((f) => /^short\d+\.json$/i.test(f))
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+    for (const jf of shortJsons) {
+      jsonShortCount++;
+      const sTag = `[shorts:${jf}]`;
+      let spec = null;
+      try {
+        spec = JSON.parse(fs.readFileSync(path.join(dataDir, jf), "utf8"));
+      } catch (err) {
+        report.errors.push(`${sTag} Invalid JSON: ${err.message}`);
+        continue;
+      }
+      const scenes = Array.isArray(spec?.scenes) ? spec.scenes : [];
+      if (scenes.length === 0) {
+        report.errors.push(`${sTag} Empty scenes array`);
+      }
+      const audioName = spec?.audio || `${jf.replace(/\.json$/i, "")}.m4a`;
+      const audioCandidates = [
+        path.join(root, "audio", "chunks", audioName),
+        path.join(root, "audio", audioName)
+      ];
+      if (!audioCandidates.some((p) => fs.existsSync(p))) {
+        report.errors.push(`${sTag} Missing Short audio on disk: audio/chunks/${audioName}`);
+      }
+      for (let i = 0; i < scenes.length; i++) {
+        const sc = scenes[i] || {};
+        if (sc.insert) {
+          const stem = String(sc.insert).replace(/\.[^.]+$/, "");
+          const exts = [".jpg", ".png", ".webp", ".jpeg"];
+          const found = exts.some((ext) => fs.existsSync(path.join(root, "assets", "inserts", `${stem}${ext}`)));
+          if (!found) {
+            report.errors.push(`${sTag} Scene ${i + 1}: Missing insert image on disk: assets/inserts/${stem}.(jpg|png|webp)`);
+          }
+        }
+        if (sc.videoCutscene) {
+          const vcFile =
+            typeof sc.videoCutscene === "string"
+              ? `${sc.videoCutscene.replace(/\.mp4$/i, "")}.mp4`
+              : sc.videoCutscene.file || `${sc.videoCutscene.id}.mp4`;
+          if (!fs.existsSync(path.join(root, "assets", "cutscenes", vcFile))) {
+            report.errors.push(`${sTag} Scene ${i + 1}: Missing videoCutscene MP4 on disk: assets/cutscenes/${vcFile}`);
+          }
+        }
+      }
+    }
+    if (jsonShortCount > 0) {
+      report.info.push(`[shorts] Audited ${jsonShortCount} JSON Short spec(s) (audio, inserts & cutscenes on disk).`);
+    }
+  }
+
   if (!fs.existsSync(buildDir)) {
-    report.info.push("[shorts] No build/ directory found; skipping shorts check.");
+    if (jsonShortCount === 0) {
+      report.info.push("[shorts] No build/ or data/shortXX.json found; skipping shorts check.");
+    }
     return report;
   }
 
@@ -1158,7 +1259,9 @@ export function auditShortsSync(rootDir) {
     .sort();
 
   if (shortDirs.length === 0) {
-    report.info.push("[shorts] No build/shortXX/ directories found.");
+    if (jsonShortCount === 0) {
+      report.info.push("[shorts] No build/shortXX/ directories found.");
+    }
     return report;
   }
 

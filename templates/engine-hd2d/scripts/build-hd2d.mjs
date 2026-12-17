@@ -355,14 +355,15 @@ function buildOne(dataName, audioOverride) {
       background: radial-gradient(ellipse at 50% 48%, rgba(0,0,0,0) 46%, rgba(0,0,0,0.34) 78%, rgba(0,0,0,0.70) 100%);
     }
     #title-card {
-      position: absolute; left: 0; right: 0; top: 14%; padding: 34px 0 42px;
+      position: absolute; left: 0; right: 0; top: 12%; padding: 38px 40px 44px;
       text-align: center; pointer-events: none; opacity: 0;
       color: ${titleColorCss};
       background: ${titleBgCss};
-      font-family: "Noto Serif Thai", serif; font-weight: 700; font-size: 118px; line-height: 1.25;
+      font-family: "Noto Serif Thai", serif; font-weight: 800; font-size: 164px; line-height: 1.18;
+      -webkit-text-stroke: 5px rgba(5,10,24,0.92); paint-order: stroke fill;
       text-shadow: ${titleShadowCss};
     }
-    #title-card small { display: block; font-size: 46px; font-weight: 500; color: ${titleSubColorCss}; margin-top: 14px; }
+    #title-card small { display: block; font-size: 64px; font-weight: 700; color: ${titleSubColorCss}; margin-top: 18px; -webkit-text-stroke: 2.5px rgba(5,10,24,0.88); paint-order: stroke fill; }
     #fade-black { position: absolute; inset: 0; background: #050303; opacity: 0; pointer-events: none; }
   </style>
   <script type="importmap">

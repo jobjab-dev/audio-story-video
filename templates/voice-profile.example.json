@@ -8,9 +8,12 @@
   "refAudio": "myvoice/narrator_ref.wav",
   "refText": "วางข้อความภาษาไทยที่ตรงกับเสียงพูดในไฟล์ refAudio ทุกคำ (ความยาวไฟล์ต้นแบบที่แนะนำ 3-10 วินาที ไม่มีเสียงรบกวน)",
   "cfgValue": 2.0,
-  "inferenceTimesteps": 10,
+  "inferenceTimesteps": 15,
+  "pauseBetweenClausesSec": 0.14,
   "pauseBetweenSentencesSec": 0.30,
-  "pauseBetweenParagraphsSec": 0.55,
+  "pauseBetweenParagraphsSec": 0.70,
   "targetLufs": -14,
-  "maxCharsPerChunk": 160
+  "maxCharsPerChunk": 100,
+  "denoiseRef": true,
+  "denoiseOutput": true
 }

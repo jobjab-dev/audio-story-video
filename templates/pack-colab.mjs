@@ -36,7 +36,8 @@ function parseArgs(argv) {
     project: ".",
     quality: "looks",
     workers: 8,
-    fpsOverride: 0
+    fpsOverride: 0,
+    master: false
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -44,6 +45,7 @@ function parseArgs(argv) {
     else if (a === "--quality" && argv[i + 1]) opts.quality = argv[++i];
     else if (a === "--workers" && argv[i + 1]) opts.workers = Math.max(1, Number(argv[++i]) || 8);
     else if (a === "--fps" && argv[i + 1]) opts.fpsOverride = Number(argv[++i]) || 0;
+    else if (a === "--master") opts.master = true;
   }
   return opts;
 }
@@ -216,29 +218,99 @@ function buildNotebook(manifest) {
   ]);
 
   const cell2 = makeCodeCell([
-    "# Cell 2: Mount Google Drive (or fallback to /content/project.zip) -> unpack to /content/work + install project Thai font",
-    "import os, shutil, subprocess, zipfile",
+    "# Cell 2: 0-Click RCLONE_CONF (Colab Secrets) OR Mount Google Drive -> unpack to /content/work + install project Thai font",
+    "import json, os, re, shutil, subprocess, zipfile",
     "",
     `PROJECT_NAME = ${JSON.stringify(projectName)}`,
     "WORK_DIR = '/content/work'",
-    "DRIVE_ZIP = f'/content/drive/MyDrive/hf-render/{PROJECT_NAME}/project.zip'",
     "LOCAL_ZIP = '/content/project.zip'",
     "USE_DRIVE = False",
+    "USE_RCLONE = False",
+    "RCLONE_REMOTE = ''",
     "ZIP_PATH = None",
     "BACKUP_DIR = '/content/renders_backup'",
     "",
+    "# 1. Try 0-Click rclone via Colab Secrets ('RCLONE_CONF') — ZERO drive.mount OAuth popups!",
+    "_rclone_conf = ''",
     "try:",
-    "    from google.colab import drive",
-    "    drive.mount('/content/drive', force_remount=False)",
-    "    if os.path.exists(DRIVE_ZIP):",
-    "        USE_DRIVE = True",
-    "        ZIP_PATH = DRIVE_ZIP",
-    "        BACKUP_DIR = f'/content/drive/MyDrive/hf-render/{PROJECT_NAME}/renders'",
-    "        print(f'[OK] Using Google Drive ZIP: {ZIP_PATH}')",
+    "    from google.colab import userdata",
+    "    _rclone_conf = (userdata.get('RCLONE_CONF') or '').strip()",
+    "except Exception:",
+    "    pass",
+    "",
+    "if _rclone_conf:",
+    "    os.makedirs('/root/.config/rclone', exist_ok=True)",
+    "    _rc_path = '/root/.config/rclone/rclone.conf'",
+    "    with open(_rc_path, 'w', encoding='utf-8') as _f:",
+    "        _f.write(_rclone_conf + '\\n')",
+    "    os.chmod(_rc_path, 0o600)",
+    "    if subprocess.run('which rclone', shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:",
+    "        subprocess.run('curl -fsSL https://rclone.org/install.sh | bash', shell=True, check=True)",
+    "    _cfg_out = subprocess.run(['rclone', 'config', 'dump'], capture_output=True, text=True)",
+    "    if _cfg_out.returncode == 0:",
+    "        _cfg_obj = json.loads(_cfg_out.stdout or '{}')",
+    "        for _rname, _rcfg in _cfg_obj.items():",
+    "            if isinstance(_rcfg, dict) and _rcfg.get('type') == 'drive' and _rcfg.get('token'):",
+    "                RCLONE_REMOTE = _rname",
+    "                break",
+    "    if RCLONE_REMOTE:",
+    "        USE_RCLONE = True",
+    "        print(f'[OK] 0-Click rclone active (remote={RCLONE_REMOTE}:) — skipping drive.mount OAuth!', flush=True)",
+    "        if PROJECT_NAME == '__AUTO__':",
+    "            _cur_txt = '/content/current_project.txt'",
+    "            subprocess.run(['rclone', 'copyto', f'{RCLONE_REMOTE}:hf-render/current_project.txt', _cur_txt], check=True)",
+    "            PROJECT_NAME = open(_cur_txt, encoding='utf-8').read().strip()",
+    "            print(f'[OK] Master Notebook resolved PROJECT_NAME={PROJECT_NAME}', flush=True)",
+    "        print(f'[OK] Downloading project.zip via rclone ({RCLONE_REMOTE}:hf-render/{PROJECT_NAME}/project.zip)...', flush=True)",
+    "        subprocess.run(['rclone', 'copyto', f'{RCLONE_REMOTE}:hf-render/{PROJECT_NAME}/project.zip', LOCAL_ZIP], check=True)",
+    "        ZIP_PATH = LOCAL_ZIP",
+    "        os.makedirs(BACKUP_DIR, exist_ok=True)",
     "    else:",
-    "        print(f'[INFO] Drive mounted, but {DRIVE_ZIP} not found. Checking {LOCAL_ZIP}...')",
-    "except Exception as e:",
-    "    print(f'[INFO] drive.mount skipped/unavailable (IDE Extension fallback): {e}')",
+    "        print('[INFO] RCLONE_CONF present but no valid Google Drive remote token found; falling back to drive.mount...')",
+    "",
+    "DRIVE_ZIP = f'/content/drive/MyDrive/hf-render/{PROJECT_NAME}/project.zip'",
+    "",
+    "def remote_backup_exists(fname, min_bytes=100_000):",
+    "    local_bak = os.path.join(BACKUP_DIR, fname)",
+    "    if os.path.exists(local_bak) and os.path.getsize(local_bak) > min_bytes:",
+    "        return local_bak",
+    "    if USE_RCLONE:",
+    "        _r = subprocess.run(['rclone', 'lsjson', f'{RCLONE_REMOTE}:hf-render/{PROJECT_NAME}/renders/{fname}'], capture_output=True, text=True)",
+    "        if _r.returncode == 0:",
+    "            try:",
+    "                _arr = json.loads(_r.stdout or '[]')",
+    "                if _arr and int(_arr[0].get('Size') or 0) > min_bytes:",
+    "                    os.makedirs(BACKUP_DIR, exist_ok=True)",
+    "                    subprocess.run(['rclone', 'copyto', f'{RCLONE_REMOTE}:hf-render/{PROJECT_NAME}/renders/{fname}', local_bak], check=True)",
+    "                    return local_bak",
+    "            except Exception:",
+    "                pass",
+    "    return ''",
+    "",
+    "def backup_file(local_path, fname):",
+    "    os.makedirs(BACKUP_DIR, exist_ok=True)",
+    "    local_bak = os.path.join(BACKUP_DIR, fname)",
+    "    if os.path.abspath(local_path) != os.path.abspath(local_bak):",
+    "        shutil.copy2(local_path, local_bak)",
+    "    if USE_RCLONE:",
+    "        subprocess.run(['rclone', 'copyto', local_path, f'{RCLONE_REMOTE}:hf-render/{PROJECT_NAME}/renders/{fname}'], check=True)",
+    "        return f'{RCLONE_REMOTE}:hf-render/{PROJECT_NAME}/renders/{fname}'",
+    "    return local_bak",
+    "",
+    "# 2. Fallback to Google Drive mount when RCLONE_CONF is not configured",
+    "if not ZIP_PATH:",
+    "    try:",
+    "        from google.colab import drive",
+    "        drive.mount('/content/drive', force_remount=False)",
+    "        if os.path.exists(DRIVE_ZIP):",
+    "            USE_DRIVE = True",
+    "            ZIP_PATH = DRIVE_ZIP",
+    "            BACKUP_DIR = f'/content/drive/MyDrive/hf-render/{PROJECT_NAME}/renders'",
+    "            print(f'[OK] Using Google Drive ZIP: {ZIP_PATH}')",
+    "        else:",
+    "            print(f'[INFO] Drive mounted, but {DRIVE_ZIP} not found. Checking {LOCAL_ZIP}...')",
+    "    except Exception as e:",
+    "        print(f'[INFO] drive.mount skipped/unavailable (IDE Extension fallback): {e}')",
     "",
     "if not ZIP_PATH:",
     "    if os.path.exists(LOCAL_ZIP):",
@@ -274,7 +346,7 @@ function buildNotebook(manifest) {
     "    print(f'[OK] Installed {installed_fonts} project font(s) to {font_dir}')",
     "",
     "print('Work tree:', sorted(os.listdir(WORK_DIR)))",
-    "print('Backup dir:', BACKUP_DIR)"
+    "print('Backup dir:', f'{RCLONE_REMOTE}:hf-render/{PROJECT_NAME}/renders' if USE_RCLONE else BACKUP_DIR)"
   ]);
 
   const cell3 = makeCodeCell([
@@ -291,6 +363,8 @@ function buildNotebook(manifest) {
     "    os.makedirs(BACKUP_DIR, exist_ok=True)",
     "",
     `DEFAULT_FPS = ${fps}`,
+    "RENDER_FPS_OVERRIDE = int(os.environ.get('RENDER_FPS') or 0)",
+    "RENDER_ONLY = (os.environ.get('RENDER_ONLY') or 'all').strip().lower()",
     `QUALITY = ${JSON.stringify(quality)}`,
     `MAX_WORKERS = ${workers}`,
     "ENABLE_25D_PARALLAX = True       # 0-Quota GPU 2.5D Depth Parallax via Depth Anything V2!",
@@ -372,6 +446,12 @@ function buildNotebook(manifest) {
     "    return p.wait()",
     "",
     "def run_hf_render(proj_path, out_mp4, fps_val):",
+    "    if subprocess.run('which hyperframes', shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:",
+    "        print('  [SETUP] Installing Node.js 22 + Chrome + HyperFrames CLI on demand for non-GPU scenes...', flush=True)",
+    "        subprocess.run('apt-get update -qq && apt-get install -y -qq curl gnupg libegl1 libgl1 libgbm1 libnss3 libatk-bridge2.0-0 libxkbcommon0 libdrm2 libxdamage1 libxfixes3 libxrandr2 libpango-1.0-0 libcairo2', shell=True, check=True)",
+    "        subprocess.run('curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -y -qq nodejs', shell=True, check=True)",
+    "        subprocess.run('wget -q -O /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && apt-get install -y -qq /tmp/chrome.deb && rm -f /tmp/chrome.deb', shell=True, check=True)",
+    "        subprocess.run('npm install -g hyperframes', shell=True, check=True)",
     "    base_cmd = ['hyperframes', 'render', proj_path, '-o', out_mp4,",
     "                '--fps', str(fps_val), '--quality', QUALITY,",
     "                '--workers', str(WORKERS), '--browser-gpu']",
@@ -420,10 +500,10 @@ function buildNotebook(manifest) {
     "        capture_output=True",
     "    )",
     "    if nvenc_test.returncode == 0:",
-    "        vcodec_args = ['-c:v', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-cq', '19', '-b:v', '0', '-pix_fmt', 'yuv420p']",
-    "        print('  [ENCODER] Hardware NVIDIA NVENC (h264_nvenc) active!', flush=True)",
+    "        vcodec_args = ['-c:v', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-cq', '22', '-maxrate', '10M', '-bufsize', '20M', '-pix_fmt', 'yuv420p']",
+    "        print('  [ENCODER] Hardware NVIDIA NVENC (h264_nvenc CQ22 max 10Mbps) active!', flush=True)",
     "    else:",
-    "        vcodec_args = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p']",
+    "        vcodec_args = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-maxrate', '10M', '-bufsize', '20M', '-pix_fmt', 'yuv420p']",
     "        print('  [ENCODER] NVENC unavailable -> using libx264 veryfast', flush=True)",
     "",
     "    # Precompute normalized grids, vignette, and particle buffers on GPU",
@@ -540,19 +620,25 @@ function buildNotebook(manifest) {
     "        png_p = f'/tmp/title_card_{part_id}_{idx}.png'",
     "        font_css = f\"@font-face {{ font-family: 'Noto Serif Thai'; src: url('file://{font_path}') format('truetype'); font-weight: 400 700; }}\" if font_path else ''",
     "        sub_html = f'<small>{sub_t}</small>' if sub_t else ''",
-    "        tc_top = '10%' if is_vertical else '14%'",
-    "        tc_pad = '28px 36px 34px' if is_vertical else '34px 0 42px'",
-    "        tc_fs = '82px' if is_vertical else '118px'",
-    "        tc_sfs = '38px' if is_vertical else '46px'",
+    "        tc_top = '10%' if is_vertical else '12%'",
+    "        tc_pad = '28px 36px 34px' if is_vertical else '38px 40px 44px'",
+    "        tc_fs = '96px' if is_vertical else '164px'",
+    "        tc_sfs = '46px' if is_vertical else '64px'",
+    "        tc_theme = str(spec.get('theme') or 'T5')",
+    "        tc_bg = 'linear-gradient(90deg,rgba(8,18,44,0) 6%,rgba(10,24,58,0.90) 22%,rgba(10,24,58,0.90) 78%,rgba(8,18,44,0) 94%)' if tc_theme == 'T6' else 'linear-gradient(90deg,rgba(16,46,52,0) 6%,rgba(18,54,60,0.86) 22%,rgba(18,54,60,0.86) 78%,rgba(16,46,52,0) 94%)'",
+    "        tc_color = '#ffdf6e' if tc_theme == 'T6' else '#ffe89a'",
+    "        tc_glow = 'rgba(72,148,255,0.48)' if tc_theme == 'T6' else 'rgba(104,214,196,0.42)'",
+    "        tc_sub = '#e8f1ff' if tc_theme == 'T6' else '#f7fffc'",
     "        html_doc = (",
     "            '<!DOCTYPE html><html lang=\"th\"><head><meta charset=\"UTF-8\"><style>'",
     "            + font_css",
     "            + f'html,body{{margin:0;padding:0;width:{W}px;height:{H}px;overflow:hidden;background:transparent !important;}}'",
-    "            + f'#tc{{position:absolute;left:0;right:0;top:{tc_top};padding:{tc_pad};text-align:center;color:#ffe89a;'",
-    "            + 'background:linear-gradient(90deg,rgba(16,46,52,0) 6%,rgba(18,54,60,0.86) 22%,rgba(18,54,60,0.86) 78%,rgba(16,46,52,0) 94%);'",
-    "            + f'font-family:\"Noto Serif Thai\",serif;font-weight:700;font-size:{tc_fs};line-height:1.25;'",
-    "            + 'text-shadow:0 6px 22px rgba(0,0,0,0.86),0 0 38px rgba(104,214,196,0.42);}'",
-    "            + f'#tc small{{display:block;font-size:{tc_sfs};font-weight:500;color:#f7fffc;margin-top:14px;}}'",
+    "            + f'#tc{{position:absolute;left:0;right:0;top:{tc_top};padding:{tc_pad};text-align:center;color:{tc_color};'",
+    "            + f'background:{tc_bg};'",
+    "            + f'font-family:\"Noto Serif Thai\",serif;font-weight:800;font-size:{tc_fs};line-height:1.18;'",
+    "            + '-webkit-text-stroke:5px rgba(5,10,24,0.92);paint-order:stroke fill;'",
+    "            + f'text-shadow:0 6px 26px rgba(0,0,0,0.94),0 0 46px {tc_glow};}}'",
+    "            + f'#tc small{{display:block;font-size:{tc_sfs};font-weight:700;color:{tc_sub};margin-top:18px;-webkit-text-stroke:2.5px rgba(5,10,24,0.88);paint-order:stroke fill;}}'",
     "            + f'</style></head><body><div id=\"tc\">{main_t}{sub_html}</div></body></html>'",
     "        )",
     "        with open(html_p, 'w', encoding='utf-8') as f:",
@@ -635,7 +721,8 @@ function buildNotebook(manifest) {
     "    def render_still_scene(sc, t):",
     "        p_path = resolve_img_path(sc)",
     "        if not p_path:",
-    "            return torch.zeros((1, 3, H, W), device=device, dtype=torch.float32)",
+    "            ins_ref = sc.get('insert') or sc.get('bg') or '(none)'",
+    "            raise FileNotFoundError(f\"Missing still image '{ins_ref}' in {part_id} (scene {sc.get('start')}s-{sc.get('end')}s)! Refusing to render black frames.\")",
     "        img_t, img_blur_t, depth_t = get_img_bundle(p_path)",
     "        ih, iw = img_t.shape[2], img_t.shape[3]",
     "        src_ar = iw / float(ih)",
@@ -997,17 +1084,18 @@ function buildNotebook(manifest) {
     "except Exception:",
     "    pass",
     "",
-    "for part_name in part_dirs:",
+    "for part_name in (part_dirs if RENDER_ONLY in ('all', 'long') else []):",
     "    part_id = re.sub(r'_hd2d$', '', part_name, flags=re.I)",
     "    final_name = f'{part_id}_16x9.mp4'",
     "    local_out = os.path.join(RENDERS_DIR, final_name)",
     "    backup_out = os.path.join(BACKUP_DIR, final_name)",
     "",
-    "    # Auto-Resume: skip if already rendered and backed up",
-    "    if os.path.exists(backup_out) and os.path.getsize(backup_out) > 100_000:",
-    "        print(f'[SKIP / AUTO-RESUME] {final_name} already exists in backup ({os.path.getsize(backup_out)/(1024*1024):.1f} MB)', flush=True)",
+    "    # Auto-Resume: skip if already rendered and backed up (supports both rclone & Drive mount)",
+    "    existing_bak = remote_backup_exists(final_name, 100_000) if 'remote_backup_exists' in globals() else (backup_out if os.path.exists(backup_out) and os.path.getsize(backup_out) > 100_000 else '')",
+    "    if existing_bak:",
+    "        print(f'[SKIP / AUTO-RESUME] {final_name} already exists in backup ({os.path.getsize(existing_bak)/(1024*1024):.1f} MB)', flush=True)",
     "        if not os.path.exists(local_out):",
-    "            shutil.copy2(backup_out, local_out)",
+    "            shutil.copy2(existing_bak, local_out)",
     "        continue",
     "",
     "    proj_path = os.path.join(build_dir, part_name)",
@@ -1018,6 +1106,8 @@ function buildNotebook(manifest) {
     "            part_fps = int(json.load(open(hf_json, encoding='utf-8')).get('fps') or DEFAULT_FPS)",
     "        except Exception:",
     "            pass",
+    "    if RENDER_FPS_OVERRIDE > 0:",
+    "        part_fps = RENDER_FPS_OVERRIDE",
     "",
     "    data_json = os.path.join(WORK_DIR, 'data', f'{part_id}.json')",
     "    if not os.path.exists(data_json):",
@@ -1057,8 +1147,8 @@ function buildNotebook(manifest) {
     "            run_hf_render(proj_path, local_out, part_fps)",
     "",
     "    probe_mp4(local_out)",
-    "    shutil.copy2(local_out, backup_out)",
-    "    print(f'  [BACKUP OK] Saved immediately -> {backup_out}', flush=True)"
+    "    saved_dest = backup_file(local_out, final_name) if 'backup_file' in globals() else (shutil.copy2(local_out, backup_out) or backup_out)",
+    "    print(f'  [BACKUP OK] Saved immediately -> {saved_dest}', flush=True)"
   ]);
 
   const cell4 = makeCodeCell([
@@ -1075,32 +1165,36 @@ function buildNotebook(manifest) {
     "    os.makedirs(BACKUP_DIR, exist_ok=True)",
     "",
     "AUTO_UNASSIGN = True  # Automatically releases GPU when backed up to Google Drive",
+    "RENDER_ONLY = globals().get('RENDER_ONLY') or (os.environ.get('RENDER_ONLY') or 'all').strip().lower()",
+    "full_backup = ''",
     "",
-    "part_mp4s = sorted(",
-    "    [os.path.join(RENDERS_DIR, f) for f in os.listdir(RENDERS_DIR) if re.match(r'^part\\d+_16x9\\.mp4$', f, re.I)],",
-    "    key=lambda p: int(re.search(r'part(\\d+)', os.path.basename(p), re.I).group(1))",
-    ")",
-    "if not part_mp4s:",
-    "    raise RuntimeError('No rendered partXX_16x9.mp4 files found in renders/')",
+    "if RENDER_ONLY in ('all', 'long'):",
+    "    part_mp4s = sorted(",
+    "        [os.path.join(RENDERS_DIR, f) for f in os.listdir(RENDERS_DIR) if re.match(r'^part\\d+_16x9\\.mp4$', f, re.I)],",
+    "        key=lambda p: int(re.search(r'part(\\d+)', os.path.basename(p), re.I).group(1))",
+    "    )",
+    "    if not part_mp4s:",
+    "        raise RuntimeError('No rendered partXX_16x9.mp4 files found in renders/')",
     "",
-    "full_out = os.path.join(RENDERS_DIR, 'full_story_16x9.mp4')",
-    "if len(part_mp4s) == 1:",
-    "    shutil.copy2(part_mp4s[0], full_out)",
-    "    print(f'[CONCAT] Single part detected -> copied to {full_out}')",
+    "    full_out = os.path.join(RENDERS_DIR, 'full_story_16x9.mp4')",
+    "    if len(part_mp4s) == 1:",
+    "        shutil.copy2(part_mp4s[0], full_out)",
+    "        print(f'[CONCAT] Single part detected -> copied to {full_out}')",
+    "    else:",
+    "        concat_txt = os.path.join(RENDERS_DIR, 'concat_list.txt')",
+    "        with open(concat_txt, 'w', encoding='utf-8') as f:",
+    "            for p in part_mp4s:",
+    "                f.write(f\"file '{p}'\\n\")",
+    "        r = subprocess.run(['ffmpeg', '-y', '-f', 'concat', '-safe', '0', '-i', concat_txt, '-c', 'copy', '-movflags', '+faststart', full_out])",
+    "        if r.returncode != 0:",
+    "            raise RuntimeError('FFmpeg concat failed')",
+    "        print(f'[CONCAT OK] Combined {len(part_mp4s)} parts -> {full_out}')",
+    "",
+    "    full_backup = backup_file(full_out, 'full_story_16x9.mp4') if 'backup_file' in globals() else (shutil.copy2(full_out, os.path.join(BACKUP_DIR, 'full_story_16x9.mp4')) or os.path.join(BACKUP_DIR, 'full_story_16x9.mp4'))",
+    "    probe_mp4(full_out)",
+    "    print(f'[FINAL BACKUP] {full_backup}')",
     "else:",
-    "    concat_txt = os.path.join(RENDERS_DIR, 'concat_list.txt')",
-    "    with open(concat_txt, 'w', encoding='utf-8') as f:",
-    "        for p in part_mp4s:",
-    "            f.write(f\"file '{p}'\\n\")",
-    "    r = subprocess.run(['ffmpeg', '-y', '-f', 'concat', '-safe', '0', '-i', concat_txt, '-c', 'copy', '-movflags', '+faststart', full_out])",
-    "    if r.returncode != 0:",
-    "        raise RuntimeError('FFmpeg concat failed')",
-    "    print(f'[CONCAT OK] Combined {len(part_mp4s)} parts -> {full_out}')",
-    "",
-    "full_backup = os.path.join(BACKUP_DIR, 'full_story_16x9.mp4')",
-    "shutil.copy2(full_out, full_backup)",
-    "probe_mp4(full_out)",
-    "print(f'[FINAL BACKUP] {full_backup}')",
+    "    print(f'[SKIP LONG] RENDER_ONLY={RENDER_ONLY} -> skipping long parts concat', flush=True)",
     "",
     "# Optional Shorts (from build/shortXX OR data/shortXX.json — supports native 9:16 All-I2V GPU Cinema!)",
     "short_ids = set()",
@@ -1114,10 +1208,11 @@ function buildNotebook(manifest) {
     "        m = re.match(r'^(short\\d+)\\.json$', f, re.I)",
     "        if m:",
     "            short_ids.add(m.group(1))",
-    "for sd in sorted(short_ids, key=lambda x: int(re.search(r'\\d+', x).group(0))):",
+    "for sd in (sorted(short_ids, key=lambda x: int(re.search(r'\\d+', x).group(0))) if RENDER_ONLY in ('all', 'shorts') else []):",
     "    s_out = os.path.join(RENDERS_DIR, f'{sd}_9x16.mp4')",
     "    s_bak = os.path.join(BACKUP_DIR, f'{sd}_9x16.mp4')",
-    "    if os.path.exists(s_bak) and os.path.getsize(s_bak) > 50_000:",
+    "    s_bak_existing = remote_backup_exists(f'{sd}_9x16.mp4', 50_000) if 'remote_backup_exists' in globals() else (s_bak if os.path.exists(s_bak) and os.path.getsize(s_bak) > 50_000 else '')",
+    "    if s_bak_existing:",
     "        print(f'[SKIP SHORT] {sd} already backed up', flush=True)",
     "        continue",
     "    s_json = os.path.join(data_dir_c4, f'{sd}.json')",
@@ -1127,8 +1222,9 @@ function buildNotebook(manifest) {
     "        s_spec = _json.load(open(s_json, encoding='utf-8'))",
     "        s_scenes = s_spec.get('scenes') or []",
     "        if s_scenes and all(len(x.get('cast') or []) == 0 for x in s_scenes):",
-    "            print(f'[GPU-SHORT] Rendering native 9:16 All-I2V Short {sd} -> {s_out}', flush=True)",
-    "            render_gpu_cinema(s_spec, s_proj, s_out, int(s_spec.get('fps') or 60), sd)",
+    "            s_fps = RENDER_FPS_OVERRIDE if globals().get('RENDER_FPS_OVERRIDE', 0) > 0 else int(s_spec.get('fps') or 60)",
+    "            print(f'[GPU-SHORT] Rendering native 9:16 All-I2V Short {sd} @ {s_fps}fps -> {s_out}', flush=True)",
+    "            render_gpu_cinema(s_spec, s_proj, s_out, s_fps, sd)",
     "        elif s_proj:",
     "            print(f'[RENDER SHORT] {sd} -> {s_out}', flush=True)",
     "            run_hf_render(s_proj, s_out, 30)",
@@ -1137,11 +1233,37 @@ function buildNotebook(manifest) {
     "        run_hf_render(s_proj, s_out, 30)",
     "    if os.path.exists(s_out):",
     "        probe_mp4(s_out)",
-    "        shutil.copy2(s_out, s_bak)",
-    "        print(f'  [BACKUP SHORT OK] {s_bak}', flush=True)",
+    "        saved_s = backup_file(s_out, f'{sd}_9x16.mp4') if 'backup_file' in globals() else (shutil.copy2(s_out, s_bak) or s_bak)",
+    "        print(f'  [BACKUP SHORT OK] {saved_s}', flush=True)",
     "",
-    "# Release GPU runtime automatically only when safely backed up to Drive (so local /content files aren't wiped before download)",
-    "if AUTO_UNASSIGN and USE_DRIVE:",
+    "# Write completion marker for automated runners (RunPod / Colab rclone)",
+    "if globals().get('USE_RCLONE'):",
+    "    import json as _json_done, time as _time_done",
+    "    _gpu_label = 'unknown'",
+    "    try:",
+    "        import torch as _t_done",
+    "        if _t_done.cuda.is_available():",
+    "            _gpu_label = _t_done.cuda.get_device_name(0)",
+    "    except Exception:",
+    "        pass",
+    "    _done_files = (['full_story_16x9.mp4'] if RENDER_ONLY in ('all', 'long') else []) + ([f'{sd}_9x16.mp4' for sd in sorted(short_ids, key=lambda x: int(re.search(r'\\d+', x).group(0)))] if RENDER_ONLY in ('all', 'shorts') else [])",
+    "    _done_payload = {",
+    "        'projectName': PROJECT_NAME,",
+    "        'gpu': _gpu_label,",
+    "        'elapsedSec': round(_time_done.time() - globals().get('_WORKER_T0', _time_done.time()), 1),",
+    "        'files': _done_files,",
+    "        'finishedAt': _time_done.strftime('%Y-%m-%dT%H:%M:%SZ', _time_done.gmtime())",
+    "    }",
+    "    _done_path = os.path.join(RENDERS_DIR, 'render_done.json')",
+    "    with open(_done_path, 'w', encoding='utf-8') as _df:",
+    "        _json_done.dump(_done_payload, _df, indent=2)",
+    "    backup_file(_done_path, 'render_done.json')",
+    "    print('[RUNPOD-DONE] ALL_RENDERS_BACKED_UP', flush=True)",
+    "",
+    "# Release GPU runtime automatically only when safely backed up to Drive (skip on RunPod which auto-terminates on exit)",
+    "if os.environ.get('RUNPOD_POD_ID'):",
+    "    print('[DONE] RunPod render complete and backed up via rclone. Exiting so pod auto-terminates.', flush=True)",
+    "elif AUTO_UNASSIGN and (USE_DRIVE or globals().get('USE_RCLONE')):",
     "    print('[DONE] All files safely backed up on Google Drive. Releasing Colab L4 GPU runtime...')",
     "    try:",
     "        from google.colab import runtime",
@@ -1176,8 +1298,106 @@ function buildNotebook(manifest) {
   };
 }
 
+function buildRunpodWorkerScript(manifest, nb) {
+  const headerLines = [
+    "#!/usr/bin/env python3",
+    `# Standalone GPU Cinema Render Worker for RunPod / Linux CUDA — ${manifest.projectName}`,
+    "# Auto-generated from scripts/pack-colab.mjs (shares exact Cell 3 + Cell 4 engine)",
+    "import json, os, re, shutil, subprocess, sys, time",
+    "",
+    "_WORKER_T0 = time.time()",
+    `PROJECT_NAME = (os.environ.get('PROJECT_NAME') or ${JSON.stringify(manifest.projectName)}).strip()`,
+    "WORK_DIR = os.environ.get('WORK_DIR') or '/workspace/work'",
+    "BACKUP_DIR = os.environ.get('BACKUP_DIR') or '/workspace/renders_backup'",
+    "USE_DRIVE = False",
+    "USE_RCLONE = False",
+    "RCLONE_REMOTE = (os.environ.get('RCLONE_REMOTE') or '').strip()",
+    "os.makedirs(BACKUP_DIR, exist_ok=True)",
+    "",
+    "print('=== RunPod GPU Cinema Worker ===', flush=True)",
+    "subprocess.run('nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader || true', shell=True)",
+    "",
+    "if not RCLONE_REMOTE:",
+    "    _cfg_out = subprocess.run(['rclone', 'config', 'dump'], capture_output=True, text=True)",
+    "    if _cfg_out.returncode == 0:",
+    "        _cfg_obj = json.loads(_cfg_out.stdout or '{}')",
+    "        for _rname, _rcfg in _cfg_obj.items():",
+    "            if isinstance(_rcfg, dict) and _rcfg.get('type') == 'drive' and _rcfg.get('token'):",
+    "                RCLONE_REMOTE = _rname",
+    "                break",
+    "",
+    "if RCLONE_REMOTE:",
+    "    USE_RCLONE = True",
+    "    print(f'[OK] rclone Drive backup active -> {RCLONE_REMOTE}:hf-render/{PROJECT_NAME}/renders', flush=True)",
+    "else:",
+    "    raise RuntimeError('No valid rclone Google Drive remote configured inside container!')",
+    "",
+    "def remote_backup_exists(fname, min_bytes=100_000):",
+    "    local_bak = os.path.join(BACKUP_DIR, fname)",
+    "    if os.path.exists(local_bak) and os.path.getsize(local_bak) > min_bytes:",
+    "        return local_bak",
+    "    if USE_RCLONE:",
+    "        _r = subprocess.run(['rclone', 'lsjson', f'{RCLONE_REMOTE}:hf-render/{PROJECT_NAME}/renders/{fname}'], capture_output=True, text=True)",
+    "        if _r.returncode == 0:",
+    "            try:",
+    "                _arr = json.loads(_r.stdout or '[]')",
+    "                if _arr and int(_arr[0].get('Size') or 0) > min_bytes:",
+    "                    os.makedirs(BACKUP_DIR, exist_ok=True)",
+    "                    subprocess.run(['rclone', 'copyto', f'{RCLONE_REMOTE}:hf-render/{PROJECT_NAME}/renders/{fname}', local_bak], check=True)",
+    "                    return local_bak",
+    "            except Exception:",
+    "                pass",
+    "    return ''",
+    "",
+    "def backup_file(local_path, fname):",
+    "    os.makedirs(BACKUP_DIR, exist_ok=True)",
+    "    local_bak = os.path.join(BACKUP_DIR, fname)",
+    "    if os.path.abspath(local_path) != os.path.abspath(local_bak):",
+    "        shutil.copy2(local_path, local_bak)",
+    "    if USE_RCLONE:",
+    "        subprocess.run(['rclone', 'copyto', local_path, f'{RCLONE_REMOTE}:hf-render/{PROJECT_NAME}/renders/{fname}'], check=True)",
+    "        return f'{RCLONE_REMOTE}:hf-render/{PROJECT_NAME}/renders/{fname}'",
+    "    return local_bak",
+    "",
+    "# Install project Thai fonts into Linux fontconfig",
+    "font_dir = '/usr/share/fonts/truetype/custom'",
+    "os.makedirs(font_dir, exist_ok=True)",
+    "installed_fonts = 0",
+    "assets_dir = os.path.join(WORK_DIR, 'assets')",
+    "if os.path.isdir(assets_dir):",
+    "    for root, _, files in os.walk(assets_dir):",
+    "        for f in files:",
+    "            if f.lower().endswith(('.ttf', '.otf')):",
+    "                shutil.copy2(os.path.join(root, f), os.path.join(font_dir, f))",
+    "                installed_fonts += 1",
+    "if installed_fonts:",
+    "    subprocess.run('fc-cache -fv > /dev/null 2>&1', shell=True)",
+    "    print(f'[OK] Installed {installed_fonts} project font(s) to {font_dir}', flush=True)",
+    ""
+  ];
+  const cell3Src = (nb.cells[3]?.source || []).join("");
+  const cell4Src = (nb.cells[4]?.source || []).join("");
+  return `${headerLines.join("\n")}\n# === GPU Cinema Renderer (shared with Colab Cell 3) ===\n${cell3Src}\n\n# === Concat, Shorts & Completion Marker (shared with Colab Cell 4) ===\n${cell4Src}\n`;
+}
+
 function main() {
   const opts = parseArgs(process.argv.slice(2));
+  if (opts.master) {
+    const masterPath = path.join(WORKSPACE_ROOT, "scripts", "hf_master_renderer.ipynb");
+    const masterNb = buildNotebook({
+      projectName: "__AUTO__",
+      parts: ["part01"],
+      shorts: [],
+      fps: opts.fpsOverride || 60,
+      quality: opts.quality,
+      workers: opts.workers,
+      hasVideoCutscenes: true,
+      cutsceneCount: 0
+    });
+    fs.writeFileSync(masterPath, JSON.stringify(masterNb, null, 2) + "\n", "utf8");
+    console.log(`[pack-colab] Master Notebook -> ${masterPath} (PROJECT_NAME=__AUTO__, 0-Click RCLONE_CONF enabled)`);
+    return;
+  }
   let projectDir = path.resolve(opts.project);
   if (!fs.existsSync(projectDir)) {
     const storiesCandidate = path.resolve(WORKSPACE_ROOT, "stories", opts.project);
@@ -1267,10 +1487,27 @@ function main() {
         }
       }
     }
+    const shortInsertStems = new Set();
+    if (fs.existsSync(dataDir)) {
+      for (const f of fs.readdirSync(dataDir)) {
+        if (!/^short\d+\.json$/i.test(f)) continue;
+        try {
+          const sj = JSON.parse(fs.readFileSync(path.join(dataDir, f), "utf8"));
+          for (const sc of sj.scenes || []) {
+            if (sc && sc.insert) shortInsertStems.add(String(sc.insert).replace(/\.[^.]+$/, "").toLowerCase());
+          }
+        } catch {
+          // ignore malformed json here (qa-series validates)
+        }
+      }
+    }
     const insertsDir = path.join(projectDir, "assets", "inserts");
     if (fs.existsSync(insertsDir)) {
       for (const f of fs.readdirSync(insertsDir)) {
-        if (/^sh\d+\.(jpg|jpeg|png|webp)$/i.test(f)) {
+        const m = f.match(/^(.+)\.(jpg|jpeg|png|webp)$/i);
+        if (!m) continue;
+        const stem = m[1].toLowerCase();
+        if (shortInsertStems.has(stem) || /^(sh\d+|s\d+_sc\d+)$/i.test(stem)) {
           fs.mkdirSync(path.join(stageDir, "assets", "inserts"), { recursive: true });
           fs.copyFileSync(path.join(insertsDir, f), path.join(stageDir, "assets", "inserts", f));
           copiedFiles++;
@@ -1336,10 +1573,15 @@ function main() {
       workers: opts.workers,
       hasVideoCutscenes,
       cutsceneCount,
-      packedFiles: copiedFiles,
+      packedFiles: copiedFiles + 1,
       createdAt: new Date().toISOString()
     };
     fs.writeFileSync(path.join(stageDir, "render_manifest.json"), JSON.stringify(manifest, null, 2) + "\n", "utf8");
+
+    // 5b. Generate notebook + standalone RunPod render_worker.py (packed inside project.zip)
+    const nb = buildNotebook(manifest);
+    fs.writeFileSync(path.join(stageDir, "render_worker.py"), buildRunpodWorkerScript(manifest, nb), "utf8");
+    copiedFiles++;
 
     // 6. Create Linux-safe project.zip (forward slashes)
     const zipPath = path.join(projectDir, "project.zip");
@@ -1348,7 +1590,6 @@ function main() {
 
     // 7. Generate render_colab.ipynb
     const nbPath = path.join(projectDir, "render_colab.ipynb");
-    const nb = buildNotebook(manifest);
     fs.writeFileSync(nbPath, JSON.stringify(nb, null, 2) + "\n", "utf8");
 
     // 8. Auto-copy to Google Drive if mounted locally

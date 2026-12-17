@@ -9,7 +9,7 @@
 | Role | Component | Responsibility |
 |---|---|---|
 | **Brain** | Antigravity Agent | Reads transcripts (`transcripts/parts_compact/partXX.txt`), authors `flow-queue.json`, invokes `ingest-flow.mjs`, writes compact `data/partXX.json`, runs 0-Chrome `qa-series.mjs`. |
-| **Hands (0 AI Token)** | `scripts/flow-runner.mjs` + `scripts/flow-selectors.json` | Connects to the user's logged-in Chrome via CDP (`--remote-debugging-port=9222`), runs `flow-queue.json` sequentially (1 tab, 0 tokens), saves directly into `assets/raw_flow/`. |
+| **Hands (0 AI Token)** | `scripts/flow-runner.mjs` + `scripts/flow-selectors.json` | Connects to the user's logged-in Chrome via CDP (`--remote-debugging-port=9222`), runs `flow-queue.json` (1 tab, 0 tokens) in `--speed normal` (`conc=2`, `10–22s`, `120–180s` rest/15) or `--speed fast` (`conc=4`, `4–8s`, `45–60s` rest/30, auto-throttling to `normal` on `UNUSUAL_ACTIVITY`), saving directly into `assets/raw_flow/`. |
 | **Ingest** | `scripts/ingest-flow.mjs` | Dual Chroma-Key (`#00FF00` / `#FF00FF`) + despill via `sharp` (optional `_grid.png` slicing & `--use-rembg` fallback), Bottom-Center Feet-Baseline normalization, `manifest.json` update, and `qa_assets_sheet.html`. |
 | **Renderer** | `engine-hd2d/` + `scripts/render-all.ps1` + `scripts/splice-cutscenes.mjs` | Renders base HD-2D stage at `1920x1080 @ 60fps` (zero `<video>` tags in Chromium), then overlays muted `1920x1080 @ 60fps` Flow MP4 cutscenes via FFmpeg with `0.75x–1.15x` speed clamping and Alpha Fade (`format=yuva420p` + `fade=alpha=1:d=0.25`) for **zero audio drift**. |
 

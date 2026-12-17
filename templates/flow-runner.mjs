@@ -43,12 +43,39 @@ export function estimateVideoJobCredits(job) {
   if (tier === "hero") return 20;
   return 5;
 }
+export const FLOW_SPEED_PRESETS = {
+  normal: {
+    concurrency: 2,
+    videoConcurrency: 1,
+    minDelaySec: 10,
+    maxDelaySec: 22,
+    cooldownEvery: 15,
+    cooldownMinSec: 120,
+    cooldownMaxSec: 180
+  },
+  fast: {
+    concurrency: 4,
+    videoConcurrency: 1,
+    minDelaySec: 4,
+    maxDelaySec: 8,
+    cooldownEvery: 30,
+    cooldownMinSec: 45,
+    cooldownMaxSec: 60
+  }
+};
+
 const JITTER_MIN_MS = 15_000;
 const JITTER_MAX_MS = 30_000;
 const COOLDOWN_EVERY = 15;
 const COOLDOWN_MIN_MS = 120_000;
 const COOLDOWN_MAX_MS = 180_000;
 const MAX_CONSECUTIVE_FAILS = 2;
+const ANOMALY_MAX_RETRIES = 2;
+const ANOMALY_WAIT_MIN_MS = 45_000;
+const ANOMALY_WAIT_MAX_MS = 75_000;
+const DEFAULT_UNUSUAL_ACTIVITY_SELECTORS = [
+  "text=/เราพบกิจกรรมที่ผิดปกติ|unusual activity/i"
+];
 
 export async function loadPlaywrightCore() {
   try {
@@ -228,7 +255,7 @@ export function resolveJobsForRun(queue, state, opts = {}) {
   return { selected, skippedDone, deleteToRetry };
 }
 
-export function computeDryRunSummary(queue, resolved) {
+export function computeDryRunSummary(queue, resolved, opts = {}) {
   const byPhase = { 1: 0, 2: 0, 3: 0 };
   const byKind = { master_char: 0, char_poses: 0, bgs: 0, inserts: 0, cutscenes: 0 };
   const videoTiers = { standard: 0, hero: 0, omni_flash: 0 };
@@ -257,15 +284,26 @@ export function computeDryRunSummary(queue, resolved) {
   }
 
   const jobCount = resolved.selected.length;
-  const avgDelaySec = (JITTER_MIN_MS + JITTER_MAX_MS) / 2000; // 22.5s
-  const cooldownCount = jobCount > 0 ? Math.floor((jobCount - 1) / COOLDOWN_EVERY) : 0;
-  const avgCooldownSec = (COOLDOWN_MIN_MS + COOLDOWN_MAX_MS) / 2000; // 150s
-  const genEstSec = totalImages * 22 + totalVideos * 95;
+  const speedMode = opts.speed === "fast" || opts.fast ? "fast" : "normal";
+  const preset = FLOW_SPEED_PRESETS[speedMode];
+  const conc = Number(opts.concurrency) || preset.concurrency;
+  const minDelaySec = Number(opts.minDelaySec) || (opts.direct ? preset.minDelaySec : JITTER_MIN_MS / 1000);
+  const maxDelaySec = Number(opts.maxDelaySec) || (opts.direct ? preset.maxDelaySec : JITTER_MAX_MS / 1000);
+  const cdEvery = Number(opts.cooldownEvery) || preset.cooldownEvery;
+  const cdMinSec = Number(opts.cooldownMinSec) || preset.cooldownMinSec;
+  const cdMaxSec = Number(opts.cooldownMaxSec) || preset.cooldownMaxSec;
+  const avgDelaySec = (minDelaySec + maxDelaySec) / 2;
+  const cooldownCount = jobCount > 0 ? Math.floor((jobCount - 1) / cdEvery) : 0;
+  const avgCooldownSec = (cdMinSec + cdMaxSec) / 2;
+  const imgGenPerJobSec = opts.direct ? 22 / Math.min(2.2, Math.max(1, conc * 0.65)) : 22;
+  const genEstSec = totalImages * imgGenPerJobSec + totalVideos * 95;
   const waitEstSec = Math.max(0, jobCount - 1) * avgDelaySec + cooldownCount * avgCooldownSec;
   const estimatedMinutes = Number(((genEstSec + waitEstSec) / 60).toFixed(1));
 
   return {
     story: queue.story || "unnamed",
+    speedMode,
+    pacing: { concurrency: conc, minDelaySec, maxDelaySec, cooldownEvery: cdEvery, cooldownMinSec: cdMinSec, cooldownMaxSec: cdMaxSec },
     totalQueueJobs: (queue.jobs || []).length,
     toRunCount: jobCount,
     skippedDoneCount: resolved.skippedDone.length,
@@ -299,7 +337,9 @@ function printSummary(summary, phaseLabel) {
   }
   console.log(`  Skipped (already done): ${summary.skippedDoneCount}`);
   console.log(`  Delete-to-Retry queue : ${summary.deleteToRetryCount}`);
-  console.log(`  Guardrails            : Sequential 1-tab CDP | 15-30s jitter | 2-3m rest x${summary.cooldownBreaks}`);
+  const pc = summary.pacing || FLOW_SPEED_PRESETS.normal;
+  console.log(`  Speed Mode            : ${summary.speedMode || "normal"} (conc=${pc.concurrency}, delay=${pc.minDelaySec}-${pc.maxDelaySec}s, rest ${pc.cooldownMinSec}-${pc.cooldownMaxSec}s every ${pc.cooldownEvery} jobs)`);
+  console.log(`  Guardrails            : Sequential 1-tab CDP | ${pc.minDelaySec}-${pc.maxDelaySec}s jitter | ${pc.cooldownMinSec}-${pc.cooldownMaxSec}s rest x${summary.cooldownBreaks}`);
   console.log(`  Estimated Duration    : ~${summary.estimatedMinutes} min`);
   console.log("========================================================\n");
 }
@@ -382,6 +422,7 @@ export async function testSelectorsOnPage(page, selectors) {
 export async function detectAnomalyOnPage(page, selectors) {
   const groups = [
     ["CAPTCHA", selectors.anomalies?.captcha],
+    ["UNUSUAL_ACTIVITY", selectors.anomalies?.unusualActivity || DEFAULT_UNUSUAL_ACTIVITY_SELECTORS],
     ["RATE_LIMIT", selectors.anomalies?.rateLimit],
     ["ERROR_BANNER", selectors.anomalies?.errorBanner]
   ];
@@ -609,6 +650,25 @@ async function collectMediaUrls(page, isVideo, expectedAspect = "") {
   }, { wantVideo: Boolean(isVideo), aspect: String(expectedAspect || "") });
 }
 
+async function writeImageBufferToTarget(buf, absOut) {
+  if (absOut.toLowerCase().endsWith(".png") && !(buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47)) {
+    try {
+      const req = createRequire(import.meta.url);
+      const sharpMod = req(path.resolve(__dirname, "node_modules", "sharp"));
+      const sharp = sharpMod.default || sharpMod;
+      const pngBuf = await sharp(buf).png().toBuffer();
+      if (pngBuf.length >= 1024) {
+        fs.writeFileSync(absOut, pngBuf);
+        return pngBuf.length;
+      }
+    } catch {
+      // Fallback to raw bytes if sharp unavailable
+    }
+  }
+  fs.writeFileSync(absOut, buf);
+  return buf.length;
+}
+
 async function fetchMediaUrlToFile(page, mediaUrl, absOut) {
   fs.mkdirSync(path.dirname(absOut), { recursive: true });
   if (mediaUrl.startsWith("blob:") || mediaUrl.startsWith("data:")) {
@@ -624,14 +684,37 @@ async function fetchMediaUrlToFile(page, mediaUrl, absOut) {
     }, mediaUrl);
     const buf = Buffer.from(b64, "base64");
     if (buf.length < 1024) throw new Error(`Captured blob too small (${buf.length} bytes)`);
-    fs.writeFileSync(absOut, buf);
-    return { method: "blob-capture", bytes: buf.length };
+    const bytes = await writeImageBufferToTarget(buf, absOut);
+    return { method: "blob-capture", bytes };
   }
 
-  // Upgrade Google Flow ASB thumbnail URLs (=s512-rw) to full resolution (=s1600-rw) with automatic fallback
-  const fetchCandidates = /=s\d+-rw$/i.test(mediaUrl)
-    ? [mediaUrl.replace(/=s\d+-rw$/i, "=s1600-rw"), mediaUrl]
-    : [mediaUrl];
+  // Upgrade Google Flow ASB URLs to full original resolution (=s0) with automatic fallback
+  const isAsb = /\/asb\/[A-Za-z0-9_-]{20,}/i.test(mediaUrl);
+  const asbBase = isAsb
+    ? mediaUrl.split("=")[0].replace(/^https:\/\/lh3\.googleusercontent\.com\/asb\//i, "https://flow.google.com/asb/")
+    : mediaUrl;
+  const fetchCandidates = isAsb
+    ? [`${asbBase}=s0`, `${asbBase}=s1600`, mediaUrl]
+    : /=s\d+-rw$/i.test(mediaUrl)
+      ? [mediaUrl.replace(/=s\d+-rw$/i, "=s0"), mediaUrl.replace(/=s\d+-rw$/i, "=s1600"), mediaUrl]
+      : [mediaUrl];
+
+  // For /asb/ images, try page.request.get FIRST so Google returns full-res original JPEG (not WebP)
+  if (isAsb) {
+    for (const candidateUrl of fetchCandidates) {
+      try {
+        const resp = await page.request.get(candidateUrl, { timeout: 60_000 });
+        if (!resp.ok()) continue;
+        const buf = await resp.body();
+        if (buf.length >= 1024) {
+          const bytes = await writeImageBufferToTarget(buf, absOut);
+          return { method: "asb-fullres", bytes };
+        }
+      } catch {
+        // Fall through to next candidate or browser-fetch
+      }
+    }
+  }
 
   // Try authenticated browser fetch first (works with Google cookies/signed URLs), fallback to page.request
   for (const candidateUrl of fetchCandidates) {
@@ -649,8 +732,8 @@ async function fetchMediaUrlToFile(page, mediaUrl, absOut) {
       }, candidateUrl);
       const buf = Buffer.from(b64, "base64");
       if (buf.length >= 1024) {
-        fs.writeFileSync(absOut, buf);
-        return { method: "browser-fetch", bytes: buf.length };
+        const bytes = await writeImageBufferToTarget(buf, absOut);
+        return { method: "browser-fetch", bytes };
       }
     } catch {
       // Try next candidate or fall through to page.request.get
@@ -664,8 +747,8 @@ async function fetchMediaUrlToFile(page, mediaUrl, absOut) {
       if (!resp.ok()) throw new Error(`HTTP ${resp.status()} downloading media URL`);
       const buf = await resp.body();
       if (buf.length < 1024) throw new Error(`Downloaded media too small (${buf.length} bytes)`);
-      fs.writeFileSync(absOut, buf);
-      return { method: "url-capture", bytes: buf.length };
+      const bytes = await writeImageBufferToTarget(buf, absOut);
+      return { method: "url-capture", bytes };
     } catch (err) {
       lastErr = err;
       if (attempt < 3) {
@@ -732,7 +815,7 @@ async function safeClickIfVisible(locator, timeout = 2500) {
 async function runSingleJobOnPage(page, selectors, job, baseDir, runOpts = {}) {
   const anomalyBefore = await detectAnomalyOnPage(page, selectors);
   if (anomalyBefore) {
-    return { status: "anomaly", reason: `${anomalyBefore.kind} detected (${anomalyBefore.selector})` };
+    return { status: "anomaly", anomalyKind: anomalyBefore.kind, reason: `${anomalyBefore.kind} detected (${anomalyBefore.selector})` };
   }
 
   // Helper: dismiss any lingering Angular Material dialog/overlay backdrop before clicking prompt controls
@@ -969,7 +1052,7 @@ async function runSingleJobOnPage(page, selectors, job, baseDir, runOpts = {}) {
   while (Date.now() - startWait < maxWaitMs) {
     const anomaly = await detectAnomalyOnPage(page, selectors);
     if (anomaly) {
-      return { status: "anomaly", reason: `${anomaly.kind} detected during generation (${anomaly.selector})` };
+      return { status: "anomaly", anomalyKind: anomaly.kind, reason: `${anomaly.kind} detected during generation (${anomaly.selector})` };
     }
     const curFailCount = await countFailedGenerationTiles(page);
     if (curFailCount > beforeFailCount) {
@@ -1058,11 +1141,18 @@ function cleanDirectPrompt(rawPrompt, isVideo) {
   let p = String(rawPrompt || "").trim();
   if (!isVideo) {
     p = p.replace(/^Generate\s+\d+\s+images?\s+in\s+(?:16:9|9:16|1:1)[^:]*:\s*/i, "");
-    p = p.replace(/\b2D\s+comic\s+anime\s+style\b/gi, "2D theatrical anime film style");
-    p = p.replace(/\bcomic\s+ink\s+outlines\b/gi, "clean dark-brown anime ink outlines");
-    p = p.replace(/\bcomic\s+anime\b/gi, "theatrical anime film");
-    if (!/no comic panels/i.test(p)) {
-      p = `Full-bleed edge-to-edge anime film frame, strictly no borders, no comic panels, no sound-effect text, no speech bubbles. ${p}`;
+    const isNonAnime = /\b(?:not\s+anime|non-anime|no\s+anime|mural\s+painting|oil\s+painting|gouache|watercolor|woodblock|photorealistic|painterly)\b/i.test(p);
+    const isTurnaround = /\b(?:turnaround|character\s+sheet|reference\s+sheet|4-view|four-view|three-view)\b/i.test(p);
+    if (!isNonAnime) {
+      p = p.replace(/\b2D\s+comic\s+anime\s+style\b/gi, "2D theatrical anime film style");
+      p = p.replace(/\bcomic\s+ink\s+outlines\b/gi, "clean dark-brown anime ink outlines");
+      p = p.replace(/\bcomic\s+anime\b/gi, "theatrical anime film");
+    }
+    if (!isTurnaround && !/no (?:comic|split) panels/i.test(p)) {
+      const prefix = isNonAnime
+        ? "Full-bleed edge-to-edge single continuous cinematic illustration frame, strictly no borders, no split panels, no text, no speech bubbles."
+        : "Full-bleed edge-to-edge anime film frame, strictly no borders, no comic panels, no sound-effect text, no speech bubbles.";
+      p = `${prefix} ${p}`;
     }
   } else {
     p = p.replace(/^Generate\s+\d+\s+(?:vertical\s+9:16|widescreen\s+16:9)?\s*animated\s+video\s+clip\s+using\s+Veo\s+3\.1\s*-\s*(?:Lite|Fast)[^.]*\.\s*/i, "");
@@ -1092,7 +1182,104 @@ async function ensureMutedVideoSettingOn(page) {
   }
 }
 
-async function ensureAgentModeOff(page) {
+async function dismissFlowWelcomeOverlays(page) {
+  try {
+    const startBtn = page.locator(".cdk-overlay-container button:has-text('เริ่มต้นใช้งาน'), .cdk-overlay-container button:has-text('Get started')").first();
+    if ((await startBtn.count().catch(() => 0)) > 0 && (await startBtn.isVisible().catch(() => false))) {
+      await startBtn.click({ timeout: 3000, force: true }).catch(() => {});
+      await sleep(500);
+    }
+    const skipBtn = page.locator("button.walkthrough-action-button:has-text('ข้าม'), button.walkthrough-action-button:has-text('Skip')").first();
+    if ((await skipBtn.count().catch(() => 0)) > 0 && (await skipBtn.isVisible().catch(() => false))) {
+      await skipBtn.click({ timeout: 3000, force: true }).catch(() => {});
+      await sleep(400);
+    }
+  } catch {
+    // Ignore optional welcome/tour dismissal errors
+  }
+}
+
+async function ensureDirectCommand(page, slashCmd = "/image") {
+  await dismissFlowWelcomeOverlays(page);
+  const trig = page.locator("button.settings-trigger-button:visible, button[aria-label='ทริกเกอร์การตั้งค่า']:visible").first();
+  const trigVis = (await trig.count().catch(() => 0)) > 0;
+  if (trigVis) {
+    const trigTxt = (await trig.innerText().catch(() => "")).replace(/\s+/g, " ").trim();
+    const hasEmptyChip = (await page.locator("button.empty-chip:visible").count().catch(() => 0)) > 0;
+    const chipTxt = await page.evaluate(() => {
+      const rem = document.querySelector("button.direct-command-chip-remove, button[aria-label='นำคำสั่งออก'], button[aria-label*='Remove command' i]");
+      return (rem?.parentElement?.innerText || "").replace(/\s+/g, " ").trim();
+    }).catch(() => "");
+    const alreadyActive =
+      slashCmd === "/image"
+        ? !hasEmptyChip && (/รูปภาพ|Image/i.test(chipTxt) || /Nano Banana|Imagen/i.test(trigTxt))
+        : slashCmd === "/animate"
+          ? hasEmptyChip || /ภาพเคลื่อนไหว|Animate/i.test(chipTxt)
+          : !hasEmptyChip && (/วิดีโอ|Video/i.test(chipTxt) || /Veo|Omni/i.test(trigTxt));
+    if (alreadyActive) return true;
+  }
+
+  const editor = page.locator("flow-rich-text-editor.prompt-input .ProseMirror, div[contenteditable='true'][role='textbox']").first();
+  if ((await editor.count().catch(() => 0)) === 0) return false;
+  await page.mouse.move(0, 0).catch(() => {});
+  await editor.click({ timeout: 4000, force: true });
+  await page.keyboard.press("Control+A").catch(() => {});
+  await page.keyboard.press("Backspace").catch(() => {});
+  await sleep(150);
+  await page.keyboard.type("/");
+
+  const optWaitEnd = Date.now() + 3500;
+  while (Date.now() < optWaitEnd) {
+    if ((await page.locator("button.direct-command-option").count().catch(() => 0)) > 0) break;
+    await sleep(150);
+  }
+  const cmdBtn = page.locator(`button.direct-command-option:has-text("${slashCmd}")`).first();
+  if ((await cmdBtn.count().catch(() => 0)) > 0) {
+    await cmdBtn.click({ timeout: 3000, force: true });
+    const trigEnd = Date.now() + 5000;
+    while (Date.now() < trigEnd) {
+      if ((await page.locator("button.settings-trigger-button:visible, button[aria-label='ทริกเกอร์การตั้งค่า']:visible").count().catch(() => 0)) > 0) {
+        break;
+      }
+      await sleep(200);
+    }
+    await sleep(400);
+    console.log(`  [DIRECT-MODE] Activated slash command ${slashCmd}`);
+  } else {
+    await page.keyboard.press("Escape").catch(() => {});
+    await page.keyboard.press("Backspace").catch(() => {});
+  }
+  return (await page.locator("button.settings-trigger-button:visible, button[aria-label='ทริกเกอร์การตั้งค่า']:visible").count().catch(() => 0)) > 0;
+}
+
+async function ensureAgentModeOff(page, defaultSlashCmd = "/image") {
+  await dismissFlowWelcomeOverlays(page);
+  // New Flow UI (2026): Fresh projects land on /project/<id>/chat/new (Agent Chat where settings-trigger-button is hidden).
+  // Switch directly to the project's All-Media Direct Grid (/project/<id>) first.
+  const m = String(page.url() || "").match(/^(https:\/\/flow\.google\.com\/project\/[a-f0-9-]+)\/(?:chat|tools|trash)/i);
+  if (m) {
+    const projectUrl = m[1];
+    const pathname = new URL(projectUrl).pathname;
+    const mediaLink = page.locator(`a[href="${pathname}"]`).first();
+    if ((await mediaLink.count().catch(() => 0)) > 0 && (await mediaLink.isVisible().catch(() => false))) {
+      await mediaLink.click({ timeout: 4000, force: true });
+    } else {
+      await page.goto(projectUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    }
+    const waitEnd = Date.now() + 15_000;
+    while (Date.now() < waitEnd) {
+      const trigVis = await page
+        .locator("button.settings-trigger-button:visible, button[aria-label='ทริกเกอร์การตั้งค่า']:visible")
+        .count()
+        .catch(() => 0);
+      if (trigVis > 0) break;
+      await sleep(300);
+    }
+    await sleep(500);
+    await dismissFlowWelcomeOverlays(page);
+    console.log(`  [DIRECT-MODE] Switched from Flow Chat to All-Media Direct Grid: ${page.url()}`);
+  }
+
   const agentBtn = page.locator("button[aria-label='Agent จาก Flow'], button[aria-label*='Flow Agent']").first();
   if ((await agentBtn.count()) > 0 && (await agentBtn.isVisible().catch(() => false))) {
     const pressed = (await agentBtn.getAttribute("aria-pressed")) || (await agentBtn.getAttribute("aria-checked")) || "";
@@ -1103,11 +1290,14 @@ async function ensureAgentModeOff(page) {
       console.log("  [DIRECT-MODE] Turned Flow Agent OFF (Direct Mode active)");
     }
   }
+
+  if ((await page.locator("button.settings-trigger-button:visible, button[aria-label='ทริกเกอร์การตั้งค่า']:visible").count().catch(() => 0)) === 0) {
+    await ensureDirectCommand(page, defaultSlashCmd);
+  }
 }
 
 async function selectOmniDuration(page, wantSec) {
   const secRe = new RegExp(`^${wantSec}\\s*(?:วินาที|s|sec)\\b`, "i");
-  // 1. Direct radio button (e.g. "6 วินาที" / "6s")
   const radios = page.locator(".cdk-overlay-container button[role='radio']");
   const rc = await radios.count().catch(() => 0);
   for (let i = 0; i < rc; i++) {
@@ -1121,7 +1311,6 @@ async function selectOmniDuration(page, wantSec) {
       return true;
     }
   }
-  // 2. Duration dropdown menu trigger inside settings popover
   const durTriggers = page.locator(
     ".cdk-overlay-container button[aria-label*='ความยาว' i], .cdk-overlay-container button[aria-label*='duration' i], .cdk-overlay-container button:has-text('วินาที')"
   );
@@ -1145,7 +1334,6 @@ async function selectOmniDuration(page, wantSec) {
       }
     }
   }
-  // 3. Range slider input (min=3 max=15)
   const slider = page.locator(".cdk-overlay-container input[type='range']").first();
   if ((await slider.count().catch(() => 0)) > 0 && (await slider.isVisible().catch(() => false))) {
     await slider.evaluate((el, val) => {
@@ -1168,11 +1356,19 @@ async function configureDirectUi(page, job, uiState) {
     ? Math.max(3, Math.min(15, Math.round(Number(job.durationSec ?? job.duration ?? 8))))
     : 0;
   const sig = `${isVideo ? "vid" : "img"}|${subMode}|${aspect}|${tier}${wantSec ? `|${wantSec}s` : ""}`;
+  const slashCmd = isVideo ? (subMode === "ingredients" ? "/video" : "/animate") : "/image";
+  const stillDirect = (await page.locator("button.settings-trigger-button:visible, button[aria-label='ทริกเกอร์การตั้งค่า']:visible").count().catch(() => 0)) > 0;
+  if (!stillDirect) uiState.sig = "";
   if (uiState.sig === sig) return;
 
-  const trig = page.locator("button.settings-trigger-button, button[aria-label='ทริกเกอร์การตั้งค่า']").first();
+  await ensureDirectCommand(page, slashCmd);
+  let trig = page.locator("button.settings-trigger-button:visible, button[aria-label='ทริกเกอร์การตั้งค่า']:visible").first();
   if ((await trig.count()) === 0) {
-    throw new Error("Direct Mode settings-trigger-button not found (is Agent OFF?)");
+    await ensureAgentModeOff(page, slashCmd);
+    trig = page.locator("button.settings-trigger-button:visible, button[aria-label='ทริกเกอร์การตั้งค่า']:visible").first();
+  }
+  if ((await trig.count()) === 0) {
+    throw new Error(`Direct Mode visible settings-trigger-button not found on ${page.url()} (is Flow on /project/<id> All-Media Grid?)`);
   }
   await page.mouse.move(0, 0).catch(() => {});
   await trig.click({ timeout: 4000, force: true });
@@ -1318,7 +1514,7 @@ async function clearPromptRefsIfAny(page) {
     const st = await countLoadedPromptChips(page);
     if (st.totalImgs === 0) return;
     const clearBtn = page.locator(
-      "flow-base-prompt-box button[aria-label='ล้างพรอมต์'], flow-base-prompt-box button[aria-label*='Clear' i], flow-base-prompt-box button:has(mat-icon:text-is('close'))"
+      "flow-base-prompt-box button[aria-label='ล้างพรอมต์'], flow-base-prompt-box button[aria-label*='Clear' i], flow-base-prompt-box button:not(.direct-command-chip-remove):not([aria-label='นำคำสั่งออก']):not([aria-label*='Remove command' i]):has(mat-icon:text-is('close'))"
     ).first();
     if ((await clearBtn.count().catch(() => 0)) > 0 && (await clearBtn.isVisible().catch(() => false))) {
       await clearBtn.click({ timeout: 3000, force: true }).catch(() => {});
@@ -1558,31 +1754,49 @@ function getPartGroup(job) {
 }
 
 const NEW_PROJECT_SELECTORS = [
+  "button.projects-grid-new-project-button",
+  "button:has-text('โปรเจ็กต์ใหม่')",
   "button:has-text('โปรเจกต์ใหม่')",
+  "button:has-text('สร้างโปรเจ็กต์ใหม่')",
   "button:has-text('สร้างโปรเจกต์ใหม่')",
   "button:has-text('New project')",
   "button:has-text('Create project')",
+  "button[aria-label*='โปรเจ็กต์ใหม่']",
   "button[aria-label*='โปรเจกต์ใหม่']",
   "button[aria-label*='New project' i]",
+  "a:has-text('โปรเจ็กต์ใหม่')",
   "a:has-text('โปรเจกต์ใหม่')",
-  "a:has-text('New project')",
-  "button:has(mat-icon:text-is('add'))"
+  "a:has-text('New project')"
 ];
 
 async function createNewFlowProject(page) {
   console.log("\n[NEW-PROJECT] Navigating to Flow Home to create a fresh project...");
-  const homeBtn = page.locator("button[aria-label='หน้าแรก'], button[aria-label='Home']").first();
+  const homeBtn = page.locator("a[aria-label='ไปที่หน้าแรก'], a[aria-label='Go to home' i], button[aria-label='หน้าแรก'], button[aria-label='Home']").first();
   if ((await homeBtn.count().catch(() => 0)) > 0 && (await homeBtn.isVisible().catch(() => false))) {
     await homeBtn.click({ timeout: 5000, force: true }).catch(() => {});
   } else {
     await page.goto("https://flow.google.com/", { waitUntil: "domcontentloaded", timeout: 45_000 });
   }
 
+  const switchToProjectsTab = async () => {
+    const projTab = page.locator(
+      "button[role='tab']:has-text('โปรเจ็กต์'), button[role='tab']:has-text('โปรเจกต์'), button[role='tab']:has-text('Projects'), button.home-tab-pill:has-text('โปรเจ็กต์'), button.home-tab-pill:has-text('Projects')"
+    ).first();
+    if ((await projTab.count().catch(() => 0)) > 0 && (await projTab.isVisible().catch(() => false))) {
+      const sel = (await projTab.getAttribute("aria-selected").catch(() => "")) || "";
+      if (sel !== "true") {
+        await projTab.click({ timeout: 4000, force: true }).catch(() => {});
+        await sleep(900);
+      }
+    }
+  };
+
   // Wait for home page (URL no longer /project/) or New Project button
-  const homeEnd = Date.now() + 15_000;
+  const homeEnd = Date.now() + 25_000;
   let newProjBtn = null;
   while (Date.now() < homeEnd) {
     if (!/\/project\/[a-f0-9-]+/i.test(page.url())) {
+      await switchToProjectsTab();
       for (const sel of NEW_PROJECT_SELECTORS) {
         const loc = page.locator(sel).first();
         if ((await loc.count().catch(() => 0)) > 0 && (await loc.isVisible().catch(() => false))) {
@@ -1596,15 +1810,19 @@ async function createNewFlowProject(page) {
   }
 
   if (!newProjBtn) {
-    // Fallback: explicit goto root and check once more
+    // Fallback: explicit goto root and poll for lazy-hydrated New Project button
     await page.goto("https://flow.google.com/", { waitUntil: "domcontentloaded", timeout: 45_000 });
-    await sleep(2000);
-    for (const sel of NEW_PROJECT_SELECTORS) {
-      const loc = page.locator(sel).first();
-      if ((await loc.count().catch(() => 0)) > 0 && (await loc.isVisible().catch(() => false))) {
-        newProjBtn = loc;
-        break;
+    const fallbackEnd = Date.now() + 15_000;
+    while (Date.now() < fallbackEnd && !newProjBtn) {
+      await switchToProjectsTab();
+      for (const sel of NEW_PROJECT_SELECTORS) {
+        const loc = page.locator(sel).first();
+        if ((await loc.count().catch(() => 0)) > 0 && (await loc.isVisible().catch(() => false))) {
+          newProjBtn = loc;
+          break;
+        }
       }
+      if (!newProjBtn) await sleep(500);
     }
   }
 
@@ -1636,6 +1854,64 @@ async function createNewFlowProject(page) {
   await ensureAgentModeOff(page);
   await ensureMutedVideoSettingOn(page);
   console.log(`[NEW-PROJECT] Fresh Flow project ready: ${page.url()}`);
+}
+
+async function reloadFlowPage(page, isDirectMode = false) {
+  console.log("\n[RELOAD] Pressing F5 (page.reload) to clear unusual-activity state...");
+  await page.reload({ waitUntil: "domcontentloaded", timeout: 45_000 });
+  const boxEnd = Date.now() + 25_000;
+  while (Date.now() < boxEnd) {
+    const hasBox = await page.locator("flow-base-prompt-box, flow-creative-agent-prompt-box").count().catch(() => 0);
+    if (hasBox > 0) break;
+    await sleep(400);
+  }
+  await sleep(1500);
+  if (isDirectMode) {
+    await ensureAgentModeOff(page);
+    await ensureMutedVideoSettingOn(page);
+  }
+  console.log(`[RELOAD] Flow page ready after F5: ${page.url()}`);
+}
+
+async function recoverFromUnusualActivity(page, opts, tracker, context = {}) {
+  const maxRetries = Math.max(0, Number(opts.anomalyMaxRetries ?? ANOMALY_MAX_RETRIES));
+  const action = opts.anomalyAction || "escalate"; // "reload" | "new-project" | "escalate"
+  const waitMinMs = Math.max(5_000, Number(opts.anomalyWaitMinSec ?? (ANOMALY_WAIT_MIN_MS / 1000)) * 1000);
+  const waitMaxMs = Math.max(waitMinMs + 5_000, Number(opts.anomalyWaitMaxSec ?? (ANOMALY_WAIT_MAX_MS / 1000)) * 1000);
+
+  tracker.strikes = (tracker.strikes || 0) + 1;
+  if (tracker.strikes > maxRetries) {
+    console.error(
+      `[ANOMALY-RECOVERY] Hit UNUSUAL_ACTIVITY ${tracker.strikes} time(s) in a row (limit ${maxRetries}) -> escalating to HARD PAUSE.`
+    );
+    return { recovered: false, strikes: tracker.strikes };
+  }
+
+  const useNewProject =
+    action === "new-project" || (action === "escalate" && tracker.strikes >= 2);
+  const actionLabel = useNewProject ? "NEW PROJECT" : "F5 RELOAD";
+
+  console.warn(
+    `\n[ANOMALY-RECOVERY ${tracker.strikes}/${maxRetries}] ${context.label || "Flow"}: Unusual activity detected -> running ${actionLabel}...`
+  );
+
+  if (useNewProject) {
+    await createNewFlowProject(page);
+    if (context.uploadedInProject) context.uploadedInProject.clear();
+  } else {
+    await reloadFlowPage(page, Boolean(context.isDirectMode));
+  }
+
+  if (context.uiState) context.uiState.sig = "";
+  if (context.seenApiUrls) context.seenApiUrls.clear();
+
+  // Progressive backoff: 1st strike = 1x wait, 2nd strike = 2x wait, etc.
+  const waitMs = Math.round(randomInt(waitMinMs, waitMaxMs) * tracker.strikes);
+  console.warn(
+    `[ANOMALY-RECOVERY ${tracker.strikes}/${maxRetries}] Cooling down ${(waitMs / 1000).toFixed(0)}s after ${actionLabel} before retrying...`
+  );
+  await sleep(waitMs);
+  return { recovered: true, strikes: tracker.strikes, action: actionLabel };
 }
 
 function safeDecodeForm(str) {
@@ -1674,14 +1950,34 @@ function extractDistinctiveWords(promptStr) {
   return unique;
 }
 
+function normalizeFlowMediaUrl(u) {
+  if (/^https:\/\/(?:lh3\.googleusercontent\.com|flow\.google\.com)\/asb\/[A-Za-z0-9_-]{20,}/i.test(u)) {
+    return u.split("=")[0].replace(/^https:\/\/lh3\.googleusercontent\.com\/asb\//i, "https://flow.google.com/asb/") + "=s0";
+  }
+  return u;
+}
+
+function isFlowMediaUrl(u) {
+  if (/\/(?:a|ogw)\//i.test(u)) return false;
+  return (
+    /^https:\/\/flow-content\.google\/(?:image|video)\//i.test(u) ||
+    /^https:\/\/(?:lh3\.googleusercontent\.com|flow\.google\.com)\/asb\/[A-Za-z0-9_-]{20,}/i.test(u) ||
+    /^https:\/\/storage\.googleapis\.com\/ai-sandbox-videofx\/video\//i.test(u)
+  );
+}
+
 function extractFlowUrlsFromBatchexecute(rawText) {
   const urls = [];
   const allStrings = [];
+  const pushUrl = (raw) => {
+    const norm = normalizeFlowMediaUrl(raw);
+    if (!urls.includes(norm)) urls.push(norm);
+  };
   const walk = (node) => {
     if (typeof node === "string") {
       allStrings.push(node);
-      if (/^https:\/\/flow-content\.google\/(?:image|video)\//i.test(node) && !urls.includes(node)) {
-        urls.push(node);
+      if (isFlowMediaUrl(node)) {
+        pushUrl(node);
       }
       return;
     }
@@ -1722,32 +2018,55 @@ function extractFlowUrlsFromBatchexecute(rawText) {
       .replace(/\\+u0026/gi, "&")
       .replace(/\\+\//g, "/")
       .replace(/\\+"/g, '"');
-    const hits = unesc.match(/https:\/\/flow-content\.google\/(?:image|video)\/[A-Za-z0-9_-]+(?:\?[^"\\\s\],)]+)?/g) || [];
-    for (const h of hits) {
-      if (!urls.includes(h)) urls.push(h);
+    const regexes = [
+      /https:\/\/flow-content\.google\/(?:image|video)\/[A-Za-z0-9_-]+(?:\?[^"\\\s\],)]+)?/g,
+      /https:\/\/(?:lh3\.googleusercontent\.com|flow\.google\.com)\/asb\/[A-Za-z0-9_-]{20,}(?:=[A-Za-z0-9_-]+)?/g,
+      /https:\/\/storage\.googleapis\.com\/ai-sandbox-videofx\/video\/[^"\\\s\],)]+/g
+    ];
+    for (const re of regexes) {
+      const hits = unesc.match(re) || [];
+      for (const h of hits) {
+        if (isFlowMediaUrl(h)) pushUrl(h);
+      }
     }
   }
   return { urls, allStrings };
 }
 
 async function runDirectPipeline(page, selectors, jobs, baseDir, state, statePath, opts) {
-  const maxImgConc = Math.max(1, Math.min(4, Number(opts.concurrency) || 2));
+  let activeSpeed = opts.speed === "fast" || opts.fast ? "fast" : "normal";
+  let maxImgConc = Math.max(1, Math.min(4, Number(opts.concurrency) || FLOW_SPEED_PRESETS[activeSpeed].concurrency));
   const maxVidConc = Math.max(1, Math.min(2, Number(opts.videoConcurrency) || 1));
   const maxFails = Math.max(1, Number(opts.maxFails) || MAX_CONSECUTIVE_FAILS);
-  const stillMinMs = Math.max(3_000, (Number(opts.minDelaySec) || 10) * 1000);
-  const stillMaxMs = Math.max(stillMinMs + 2_000, (Number(opts.maxDelaySec) || 22) * 1000);
+  let stillMinMs = Math.max(3_000, (Number(opts.minDelaySec) || FLOW_SPEED_PRESETS[activeSpeed].minDelaySec) * 1000);
+  let stillMaxMs = Math.max(stillMinMs + 2_000, (Number(opts.maxDelaySec) || FLOW_SPEED_PRESETS[activeSpeed].maxDelaySec) * 1000);
   const vidMinMs = Math.max(15_000, stillMinMs + 8_000);
   const vidMaxMs = Math.max(vidMinMs + 5_000, stillMaxMs + 10_000);
-  const cooldownEvery = Math.max(5, Number(opts.cooldownEvery) || COOLDOWN_EVERY);
-  const cooldownMinMs = Math.max(30_000, (Number(opts.cooldownMinSec) || 120) * 1000);
-  const cooldownMaxMs = Math.max(cooldownMinMs + 10_000, (Number(opts.cooldownMaxSec) || 180) * 1000);
+  let cooldownEvery = Math.max(5, Number(opts.cooldownEvery) || FLOW_SPEED_PRESETS[activeSpeed].cooldownEvery);
+  let cooldownMinMs = Math.max(30_000, (Number(opts.cooldownMinSec) || FLOW_SPEED_PRESETS[activeSpeed].cooldownMinSec) * 1000);
+  let cooldownMaxMs = Math.max(cooldownMinMs + 10_000, (Number(opts.cooldownMaxSec) || FLOW_SPEED_PRESETS[activeSpeed].cooldownMaxSec) * 1000);
   const uiState = { sig: "" };
   const inFlight = new Map(); // jobId -> { job, absOut, matchKey, matchWords, resolve, reject, resolved, submittedAt }
   const seenApiUrls = new Set();
   const uploadedInProject = new Set();
 
+  function throttleDownToNormalIfFast() {
+    if (activeSpeed !== "fast") return;
+    const n = FLOW_SPEED_PRESETS.normal;
+    activeSpeed = "normal";
+    maxImgConc = n.concurrency;
+    stillMinMs = n.minDelaySec * 1000;
+    stillMaxMs = n.maxDelaySec * 1000;
+    cooldownEvery = n.cooldownEvery;
+    cooldownMinMs = n.cooldownMinSec * 1000;
+    cooldownMaxMs = n.cooldownMaxSec * 1000;
+    console.warn(
+      `[SPEED-FALLBACK] Unusual activity in fast mode -> auto-throttled to NORMAL pacing (conc=${maxImgConc}, delay=${n.minDelaySec}-${n.maxDelaySec}s, cooldown=${n.cooldownMinSec}-${n.cooldownMaxSec}s every ${cooldownEvery})`
+    );
+  }
+
   console.log(
-    `[DIRECT-PACING] imgConc=${maxImgConc} | vidConc=${maxVidConc} | stillDelay=${stillMinMs / 1000}-${stillMaxMs / 1000}s | vidDelay=${vidMinMs / 1000}-${vidMaxMs / 1000}s | cooldown=${cooldownMinMs / 1000}-${cooldownMaxMs / 1000}s every ${cooldownEvery} jobs | maxFails=${maxFails}`
+    `[DIRECT-PACING] speed=${activeSpeed} | imgConc=${maxImgConc} | vidConc=${maxVidConc} | stillDelay=${stillMinMs / 1000}-${stillMaxMs / 1000}s | vidDelay=${vidMinMs / 1000}-${vidMaxMs / 1000}s | cooldown=${cooldownMinMs / 1000}-${cooldownMaxMs / 1000}s every ${cooldownEvery} jobs | maxFails=${maxFails}`
   );
 
   if (!opts.newProject && !opts.projectPerPart) {
@@ -1755,12 +2074,81 @@ async function runDirectPipeline(page, selectors, jobs, baseDir, state, statePat
     await ensureAgentModeOff(page);
   }
 
+function extractPerItemPairsFromZzl0ze(rawText) {
+  const pairs = [];
+  const cleaned = String(rawText || "").replace(/^\)\]\}'\s*/, "");
+  for (const line of cleaned.split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t.startsWith("[")) continue;
+    try {
+      const outer = JSON.parse(t);
+      if (!Array.isArray(outer)) continue;
+      for (const row of outer) {
+        if (!Array.isArray(row) || row[0] !== "wrb.fr" || typeof row[2] !== "string") continue;
+        let inner;
+        try { inner = JSON.parse(row[2]); } catch { continue; }
+        const list = Array.isArray(inner) && Array.isArray(inner[0]) ? inner[0] : inner;
+        const items = Array.isArray(list) ? list[2] : null;
+        if (!Array.isArray(items)) continue;
+        for (const it of items) {
+          const s = JSON.stringify(it);
+          const rawUrls = s.match(/https:\/\/(?:lh3\.googleusercontent\.com|flow\.google\.com)\/asb\/[A-Za-z0-9_-]{20,}(?:=[A-Za-z0-9_-]+)?|https:\/\/flow-content\.google\/(?:image|video)\/[^"\\]+|https:\/\/storage\.googleapis\.com\/ai-sandbox-videofx\/video\/[^"\\]+/g) || [];
+          const mediaUrls = [...new Set(rawUrls.filter(isFlowMediaUrl).map(normalizeFlowMediaUrl))];
+          if (mediaUrls.length === 0) continue;
+          const textNorm = s.replace(/[^a-z0-9]+/gi, " ").toLowerCase();
+          if (textNorm.length < 80) continue;
+          pairs.push({ textNorm, urls: mediaUrls });
+        }
+      }
+    } catch {
+      // ignore non-JSON lines
+    }
+  }
+  return pairs;
+}
+
+  const isVideoMediaUrl = (mu) => /\/video\//i.test(mu) || /\.mp4(?:\?|$)/i.test(mu);
+  const canonUrlKey = (mu) => (mu.includes("/asb/") ? mu.split("=")[0] : mu);
+
   const onResponse = async (resp) => {
     try {
       const u = resp.url();
-      if (!u.includes("batchexecute") || resp.status() !== 200) return;
+      if (!(u.includes("batchexecute") || u.includes("aisandbox")) || resp.status() !== 200) return;
+      if (u.includes("rpcids=o30O0e")) return;
       const raw = await resp.text().catch(() => "");
       if (!raw) return;
+
+      // Multi-item project media list (Zzl0ze): ONLY match strictly per-item (never flat urls[0] or single-inflight!)
+      if (u.includes("rpcids=Zzl0ze")) {
+        const pairs = extractPerItemPairsFromZzl0ze(raw);
+        if (pairs.length === 0) return;
+        for (const [jid, entry] of inFlight.entries()) {
+          if (entry.resolved || !entry.submitted) continue;
+          const isVidJob = entry.job.kind === "cutscenes";
+          for (const pair of pairs) {
+            const keyOk = Boolean(entry.matchKey && pair.textNorm.includes(entry.matchKey));
+            let wordsOk = false;
+            if (!keyOk && Array.isArray(entry.matchWords) && entry.matchWords.length >= 4) {
+              let hits = 0;
+              for (const w of entry.matchWords) {
+                if (pair.textNorm.includes(w)) hits++;
+              }
+              if (hits >= Math.min(4, entry.matchWords.length)) wordsOk = true;
+            }
+            if (!keyOk && !wordsOk) continue;
+            const matchingUrl = pair.urls.find((mu) => !seenApiUrls.has(canonUrlKey(mu)) && (isVideoMediaUrl(mu) === isVidJob));
+            if (matchingUrl) {
+              seenApiUrls.add(canonUrlKey(matchingUrl));
+              entry.resolved = true;
+              entry.resolvedUrl = matchingUrl;
+              console.log(`  [DIRECT-API] matched ${jid} (zzl0ze-${keyOk ? "key" : "words"}) -> ${matchingUrl.slice(0, 88)}`);
+              entry.resolve(matchingUrl);
+              break;
+            }
+          }
+        }
+        return;
+      }
 
       const reqDecoded = safeDecodeForm(resp.request().postData() || "")
         .replace(/\\+["']/g, " ")
@@ -1768,11 +2156,12 @@ async function runDirectPipeline(page, selectors, jobs, baseDir, state, statePat
         .toLowerCase();
 
       const { urls, allStrings } = extractFlowUrlsFromBatchexecute(raw);
+      if (urls.length > 2) return; // Ignore multi-asset library/picker RPCs
       const bodyNorm = allStrings.join(" ").replace(/[^a-z0-9]+/gi, " ").toLowerCase();
 
       let matchedAny = false;
       for (const [jid, entry] of inFlight.entries()) {
-        if (entry.resolved) continue;
+        if (entry.resolved || !entry.submitted) continue;
         const isVidJob = entry.job.kind === "cutscenes";
         const keyMatched = Boolean(entry.matchKey && (reqDecoded.includes(entry.matchKey) || bodyNorm.includes(entry.matchKey)));
         let wordMatched = false;
@@ -1786,9 +2175,9 @@ async function runDirectPipeline(page, selectors, jobs, baseDir, state, statePat
         if (!keyMatched && !wordMatched) continue;
 
         matchedAny = true;
-        const matchingUrl = urls.find((mu) => !seenApiUrls.has(mu) && (mu.includes("/video/") === isVidJob));
+        const matchingUrl = urls.find((mu) => !seenApiUrls.has(canonUrlKey(mu)) && (isVideoMediaUrl(mu) === isVidJob));
         if (matchingUrl) {
-          seenApiUrls.add(matchingUrl);
+          seenApiUrls.add(canonUrlKey(matchingUrl));
           entry.resolved = true;
           entry.resolvedUrl = matchingUrl;
           console.log(`  [DIRECT-API] matched ${jid} (${keyMatched ? "key" : "words"}) -> ${matchingUrl.slice(0, 88)}`);
@@ -1799,19 +2188,26 @@ async function runDirectPipeline(page, selectors, jobs, baseDir, state, statePat
         }
       }
 
-      // Single-unresolved-inflight fallback when Flow returns a fresh media URL
-      if (!matchedAny && urls.length > 0) {
-        const unresolved = [...inFlight.entries()].filter(([, e]) => !e.resolved);
+      // Single-unresolved-inflight fallback ONLY when submitted >=4.5s ago, 1 URL returned, and prompt words appear
+      if (!matchedAny && urls.length === 1) {
+        const unresolved = [...inFlight.entries()].filter(([, e]) => !e.resolved && e.submitted && Date.now() - (e.submittedAt || 0) >= 4500);
         if (unresolved.length === 1) {
           const [jid, entry] = unresolved[0];
           const isVidJob = entry.job.kind === "cutscenes";
-          const matchingUrl = urls.find((mu) => !seenApiUrls.has(mu) && (mu.includes("/video/") === isVidJob));
-          if (matchingUrl) {
-            seenApiUrls.add(matchingUrl);
-            entry.resolved = true;
-            entry.resolvedUrl = matchingUrl;
-            console.log(`  [DIRECT-API] matched ${jid} (single-inflight) -> ${matchingUrl.slice(0, 88)}`);
-            entry.resolve(matchingUrl);
+          const combined = `${reqDecoded} ${bodyNorm}`;
+          let wordHits = 0;
+          for (const w of entry.matchWords || []) {
+            if (combined.includes(w)) wordHits++;
+          }
+          if (wordHits >= 2) {
+            const matchingUrl = urls.find((mu) => !seenApiUrls.has(canonUrlKey(mu)) && (isVideoMediaUrl(mu) === isVidJob));
+            if (matchingUrl) {
+              seenApiUrls.add(canonUrlKey(matchingUrl));
+              entry.resolved = true;
+              entry.resolvedUrl = matchingUrl;
+              console.log(`  [DIRECT-API] matched ${jid} (single-inflight) -> ${matchingUrl.slice(0, 88)}`);
+              entry.resolve(matchingUrl);
+            }
           }
         }
       }
@@ -1825,6 +2221,7 @@ async function runDirectPipeline(page, selectors, jobs, baseDir, state, statePat
   let completedThisSession = 0;
   let submittedThisSession = 0;
   let currentPartGroup = null;
+  const anomalyTracker = { strikes: 0 };
   const activePromises = new Set();
 
   async function drainAll() {
@@ -1885,21 +2282,37 @@ async function runDirectPipeline(page, selectors, jobs, baseDir, state, statePat
       }
       currentPartGroup = partGroup;
 
-      if (consecutiveFails >= maxFails) {
-        await drainAll();
-        ringBellAndHalt(`${consecutiveFails} consecutive failures in Direct Mode`, statePath, state);
-      }
-
       const anomaly = await detectAnomalyOnPage(page, selectors);
       if (anomaly) {
         await drainAll();
+        if (anomaly.kind === "UNUSUAL_ACTIVITY") {
+          const rec = await recoverFromUnusualActivity(page, opts, anomalyTracker, {
+            label: job.id,
+            isDirectMode: true,
+            uiState,
+            seenApiUrls,
+            uploadedInProject
+          });
+          if (rec.recovered) {
+            throttleDownToNormalIfFast();
+            consecutiveFails = 0;
+            i--;
+            continue;
+          }
+        }
         ringBellAndHalt(`${job.id}: ${anomaly.kind} (${anomaly.selector})`, statePath, state);
+      }
+
+      if (consecutiveFails >= maxFails) {
+        await drainAll();
+        ringBellAndHalt(`${consecutiveFails} consecutive failures in Direct Mode`, statePath, state);
       }
 
       // === VIDEO MINI-BATCH PIPELINE (submit up to maxVidConc videos back-to-back without waiting!) ===
       if (isVideo) {
         await drainAll(); // Guarantee all startFrame .jpg files from preceding stills are saved on disk!
 
+        const batchStartIndex = i;
         const batch = [job];
         const refAspect = job.aspectRatio || "16:9";
         const refTier = job.tier || "standard";
@@ -1948,6 +2361,10 @@ async function runDirectPipeline(page, selectors, jobs, baseDir, state, statePat
         for (let bIdx = 0; bIdx < runnable.length; bIdx++) {
           const vj = runnable[bIdx];
           console.log(`\n[VID-BATCH ${bIdx + 1}/${runnable.length}] DIRECT | cutscenes | ${vj.id} -> ${vj.output}`);
+          if (bIdx > 0 && (await page.locator("button.settings-trigger-button:visible, button[aria-label='ทริกเกอร์การตั้งค่า']:visible").count().catch(() => 0)) === 0) {
+            uiState.sig = "";
+            await configureDirectUi(page, vj, uiState);
+          }
           const refPaths = isFramesVideo && vj.startFrame
             ? [path.resolve(baseDir, vj.startFrame)]
             : [
@@ -1976,12 +2393,15 @@ async function runDirectPipeline(page, selectors, jobs, baseDir, state, statePat
             resolved: false,
             resolvedUrl: null,
             saved: false,
-            submittedAt: Date.now()
+            submitted: false,
+            submittedAt: 0
           };
           inFlight.set(vj.id, entry);
           batchEntries.push(entry);
 
           await submitPromptAndClick(cleanPrompt);
+          entry.submitted = true;
+          entry.submittedAt = Date.now();
           submittedThisSession++;
           console.log(`  [SENT-VID] ${vj.id} (${bIdx + 1}/${runnable.length} pipelined)`);
           if (bIdx < runnable.length - 1) {
@@ -1994,6 +2414,7 @@ async function runDirectPipeline(page, selectors, jobs, baseDir, state, statePat
         const seenHarvestedUrls = new Set(beforeVidUrls);
         let doneInBatch = 0;
         let failGraceDone = false;
+        let recoveredVideoAnomaly = false;
         const vidTimeoutMs = 300_000;
 
         const saveVideoForEntry = async (entry, videoUrl) => {
@@ -2006,6 +2427,7 @@ async function runDirectPipeline(page, selectors, jobs, baseDir, state, statePat
           entry.resolved = true;
           doneInBatch++;
           consecutiveFails = 0;
+          anomalyTracker.strikes = 0;
           completedThisSession++;
           state.jobs[entry.job.id] = {
             status: "done",
@@ -2022,6 +2444,21 @@ async function runDirectPipeline(page, selectors, jobs, baseDir, state, statePat
         while (Date.now() - batchStartMs < vidTimeoutMs && doneInBatch < batchEntries.length) {
           const vidAnomaly = await detectAnomalyOnPage(page, selectors);
           if (vidAnomaly) {
+            if (vidAnomaly.kind === "UNUSUAL_ACTIVITY") {
+              for (const e of batchEntries) inFlight.delete(e.job.id);
+              const rec = await recoverFromUnusualActivity(page, opts, anomalyTracker, {
+                label: `Video batch (${partGroup})`,
+                isDirectMode: true,
+                uiState,
+                seenApiUrls,
+                uploadedInProject
+              });
+              if (rec.recovered) {
+                throttleDownToNormalIfFast();
+                recoveredVideoAnomaly = true;
+                break;
+              }
+            }
             ringBellAndHalt(`Video batch (${partGroup}): ${vidAnomaly.kind} (${vidAnomaly.selector})`, statePath, state);
           }
 
@@ -2101,6 +2538,15 @@ async function runDirectPipeline(page, selectors, jobs, baseDir, state, statePat
           await sleep(2500);
         }
 
+        if (recoveredVideoAnomaly) {
+          const firstUnsaved = batchEntries.find((e) => !e.saved);
+          if (firstUnsaved) {
+            const retryIdx = jobs.findIndex((j, idx) => idx >= batchStartIndex && j.id === firstUnsaved.job.id);
+            if (retryIdx >= 0) i = retryIdx - 1;
+          }
+          continue;
+        }
+
         // Mark any unsaved video jobs in this mini-batch as failed (never stall or crash remaining parts)
         for (const entry of batchEntries) {
           inFlight.delete(entry.job.id);
@@ -2117,6 +2563,19 @@ async function runDirectPipeline(page, selectors, jobs, baseDir, state, statePat
         }
         const postVidAnomaly = await detectAnomalyOnPage(page, selectors);
         if (postVidAnomaly) {
+          if (postVidAnomaly.kind === "UNUSUAL_ACTIVITY") {
+            const rec = await recoverFromUnusualActivity(page, opts, anomalyTracker, {
+              label: `Post-video (${partGroup})`,
+              isDirectMode: true,
+              uiState,
+              seenApiUrls,
+              uploadedInProject
+            });
+            if (rec.recovered) {
+              throttleDownToNormalIfFast();
+              continue;
+            }
+          }
           ringBellAndHalt(`Video batch (${partGroup}): ${postVidAnomaly.kind} (${postVidAnomaly.selector})`, statePath, state);
         }
         if (i < jobs.length - 1) {
@@ -2163,10 +2622,12 @@ async function runDirectPipeline(page, selectors, jobs, baseDir, state, statePat
       const urlPromise = new Promise((res, rej) => { resolveUrl = res; rejectUrl = rej; });
       urlPromise.catch(() => {});
       const absOut = path.resolve(baseDir, job.output);
-      const entry = { job, absOut, matchKey, matchWords, resolve: resolveUrl, reject: rejectUrl, resolved: false, resolvedUrl: null, submittedAt: Date.now() };
+      const entry = { job, absOut, matchKey, matchWords, resolve: resolveUrl, reject: rejectUrl, resolved: false, resolvedUrl: null, submitted: false, submittedAt: 0 };
       inFlight.set(job.id, entry);
 
       await submitPromptAndClick(cleanPrompt);
+      entry.submitted = true;
+      entry.submittedAt = Date.now();
       submittedThisSession++;
       console.log(`  [SENT] ${job.id} (in-flight=${activePromises.size + 1}/${maxImgConc})`);
 
@@ -2181,6 +2642,7 @@ async function runDirectPipeline(page, selectors, jobs, baseDir, state, statePat
           if (dupOf) throw new Error(`Duplicate media captured for ${job.id} (identical MD5 to ${dupOf})`);
 
           consecutiveFails = 0;
+          anomalyTracker.strikes = 0;
           completedThisSession++;
           state.jobs[job.id] = {
             status: "done",
@@ -2238,7 +2700,7 @@ function askConfirm(question) {
   });
 }
 
-function parseCliArgs(argv) {
+export function parseCliArgs(argv) {
   const opts = {
     queue: "",
     phase: "all",
@@ -2249,21 +2711,21 @@ function parseCliArgs(argv) {
     selectors: "",
     state: "",
     yes: false,
+    speed: "normal",
     fast: false,
     turbo: false,
     direct: false,
-    concurrency: 2,
-    videoConcurrency: 1,
+    ...FLOW_SPEED_PRESETS.normal,
     newProject: false,
     projectPerPart: false,
     maxFails: 2,
-    minDelaySec: 10,
-    maxDelaySec: 22,
-    cooldownEvery: 15,
-    cooldownMinSec: 120,
-    cooldownMaxSec: 180,
+    anomalyAction: "escalate",
+    anomalyMaxRetries: ANOMALY_MAX_RETRIES,
+    anomalyWaitMinSec: Math.round(ANOMALY_WAIT_MIN_MS / 1000),
+    anomalyWaitMaxSec: Math.round(ANOMALY_WAIT_MAX_MS / 1000),
     json: false
   };
+  const explicit = new Set();
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--queue") opts.queue = argv[++i];
@@ -2275,26 +2737,45 @@ function parseCliArgs(argv) {
     else if (a === "--selectors") opts.selectors = argv[++i];
     else if (a === "--state") opts.state = argv[++i];
     else if (a === "--yes" || a === "-y") opts.yes = true;
-    else if (a === "--fast") opts.fast = true;
+    else if (a === "--speed") {
+      const val = String(argv[++i] || "").toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(FLOW_SPEED_PRESETS, val)) {
+        opts.speed = val;
+        opts.fast = val === "fast";
+      }
+    }
+    else if (a === "--fast") { opts.fast = true; opts.speed = "fast"; }
+    else if (a === "--normal") { opts.fast = false; opts.speed = "normal"; }
     else if (a === "--turbo") opts.turbo = true;
     else if (a === "--direct") opts.direct = true;
-    else if (a === "--concurrency") opts.concurrency = Math.max(1, Math.min(4, Number(argv[++i]) || 2));
-    else if (a === "--video-concurrency") opts.videoConcurrency = Math.max(1, Math.min(2, Number(argv[++i]) || 1));
+    else if (a === "--concurrency") { opts.concurrency = Math.max(1, Math.min(4, Number(argv[++i]) || 2)); explicit.add("concurrency"); }
+    else if (a === "--video-concurrency") { opts.videoConcurrency = Math.max(1, Math.min(2, Number(argv[++i]) || 1)); explicit.add("videoConcurrency"); }
     else if (a === "--new-project") opts.newProject = true;
     else if (a === "--project-per-part") opts.projectPerPart = true;
     else if (a === "--max-fails") opts.maxFails = Math.max(1, Number(argv[++i]) || 2);
-    else if (a === "--min-delay") opts.minDelaySec = Math.max(3, Number(argv[++i]) || 10);
-    else if (a === "--max-delay") opts.maxDelaySec = Math.max(5, Number(argv[++i]) || 22);
-    else if (a === "--cooldown-every") opts.cooldownEvery = Math.max(5, Number(argv[++i]) || 15);
-    else if (a === "--cooldown-min") opts.cooldownMinSec = Math.max(30, Number(argv[++i]) || 120);
-    else if (a === "--cooldown-max") opts.cooldownMaxSec = Math.max(40, Number(argv[++i]) || 180);
+    else if (a === "--min-delay") { opts.minDelaySec = Math.max(3, Number(argv[++i]) || 10); explicit.add("minDelaySec"); }
+    else if (a === "--max-delay") { opts.maxDelaySec = Math.max(5, Number(argv[++i]) || 22); explicit.add("maxDelaySec"); }
+    else if (a === "--cooldown-every") { opts.cooldownEvery = Math.max(5, Number(argv[++i]) || 15); explicit.add("cooldownEvery"); }
+    else if (a === "--cooldown-min") { opts.cooldownMinSec = Math.max(30, Number(argv[++i]) || 120); explicit.add("cooldownMinSec"); }
+    else if (a === "--cooldown-max") { opts.cooldownMaxSec = Math.max(40, Number(argv[++i]) || 180); explicit.add("cooldownMaxSec"); }
+    else if (a === "--anomaly-action") {
+      const val = String(argv[++i] || "").toLowerCase();
+      if (["reload", "new-project", "escalate"].includes(val)) opts.anomalyAction = val;
+    }
+    else if (a === "--anomaly-max-retries") opts.anomalyMaxRetries = Math.max(0, Number(argv[++i]) || 0);
+    else if (a === "--anomaly-wait-min") opts.anomalyWaitMinSec = Math.max(5, Number(argv[++i]) || 45);
+    else if (a === "--anomaly-wait-max") opts.anomalyWaitMaxSec = Math.max(10, Number(argv[++i]) || 75);
     else if (a === "--json") opts.json = true;
     else if (a === "--help" || a === "-h") {
       console.log(
-        "Usage: node flow-runner.mjs [--test-selectors] [--queue flow-queue.json] [--phase 1|2|3|all] [--resume] [--direct --concurrency 2 --video-concurrency 1 --min-delay 10 --max-delay 22 --cooldown-every 15 --new-project|--project-per-part] [--dry-run] [--cdp http://127.0.0.1:9222] [--selectors path] [--state path] [--yes] [--json]"
+        "Usage: node flow-runner.mjs [--test-selectors] [--queue flow-queue.json] [--phase 1|2|3|all] [--resume] [--speed normal|fast] [--direct --project-per-part|--new-project] [--concurrency 2|4 --min-delay 10|4 --max-delay 22|8 --cooldown-every 15|30 --cooldown-min 120|45 --cooldown-max 180|60] [--anomaly-action reload|new-project|escalate] [--dry-run] [--cdp http://127.0.0.1:9222] [--yes] [--json]"
       );
       process.exit(0);
     }
+  }
+  const preset = FLOW_SPEED_PRESETS[opts.speed] || FLOW_SPEED_PRESETS.normal;
+  for (const [k, v] of Object.entries(preset)) {
+    if (!explicit.has(k)) opts[k] = v;
   }
   return opts;
 }
@@ -2348,7 +2829,7 @@ async function main() {
 
   const state = loadState(statePath);
   const resolved = resolveJobsForRun(queue, state, { phase: opts.phase, resume: opts.resume, baseDir });
-  const summary = computeDryRunSummary(queue, resolved);
+  const summary = computeDryRunSummary(queue, resolved, opts);
 
   if (opts.dryRun) {
     if (opts.json) {
@@ -2385,6 +2866,7 @@ async function main() {
 
   let consecutiveFails = 0;
   let completedThisSession = 0;
+  const anomalyTracker = { strikes: 0 };
 
   for (let i = 0; i < resolved.selected.length; i++) {
     const job = resolved.selected[i];
@@ -2392,12 +2874,23 @@ async function main() {
 
     try {
       const result = await runSingleJobOnPage(page, selectors, job, baseDir, { fast: opts.fast, turbo: opts.turbo });
+      if (result.status === "anomaly" && result.anomalyKind === "UNUSUAL_ACTIVITY") {
+        const rec = await recoverFromUnusualActivity(page, opts, anomalyTracker, {
+          label: job.id,
+          isDirectMode: false
+        });
+        if (rec.recovered) {
+          i--;
+          continue;
+        }
+      }
       if (result.status === "anomaly" || result.status === "selector_fail") {
         state.jobs[job.id] = { status: "paused", reason: result.reason, updatedAt: new Date().toISOString() };
         ringBellAndHalt(`${job.id}: ${result.reason}`, statePath, state);
       }
 
       consecutiveFails = 0;
+      anomalyTracker.strikes = 0;
       completedThisSession++;
       state.jobs[job.id] = {
         status: "done",
