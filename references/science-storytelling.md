@@ -19,6 +19,18 @@ Dry textbook lectures lose retention in 15 seconds. Instead, wrap every real sci
 
 ---
 
+## 1B. Copyright-Safe Science & Sci-Fi Framing (`[PD-100%]` vs `[FACT-DOC]` vs `[ORIG-INSPIRED]`)
+
+Always run the **Step 0 Copyright & Source-Type Warning Gate** before outlining any science or sci-fi episode (applying the global YouTube/US **pre-1931 AND author `d. > 70 years`** standard):
+
+| Mode | Source Type | Mandatory Step 0 Action & Safe Framing |
+|---|---|---|
+| **`[PD-100%]`** (`public-domain`) | Classic sci-fi / science texts published `<= 1930` AND author died `> 70 years` ago (e.g., *Flatland*, *The World Set Free*, *Somnium*, *R.U.R.*, *We*, *Eureka*) | Safe for 100% unabridged faithful adaptation (`faithful-longform-script`) or illustrated storytelling. |
+| **`[FACT-DOC]`** (`copyrighted-nonfiction-facts`) | Modern / copyrighted science history & non-fiction books (e.g., *Quantum*, *Chaos*, *Helgoland*, *The Selfish Gene*) | **WARN USER AT STEP 0.** Copyright does NOT cover historical facts, real scientists, or physics laws — only the author's prose/analogies. Build a 100% original channel documentary from verified history & primary science; NEVER translate/paraphrase sentence-by-sentence; NEVER title as `"หนังสือเสียงฉบับเต็มของเล่ม X"`; credit modern books ONLY under `แหล่งอ้างอิง / หนังสือแนะนำอ่านเพิ่มเติม` (omit living/copyrighted authors from Tags). |
+| **`[ORIG-INSPIRED]`** (`copyrighted-fiction`) | Modern / copyrighted sci-fi novels still within 70 years post-mortem (e.g., *Alice in Quantumland*, *Mr Tompkins*, modern sci-fi) | **HARD WARN & BLOCK SCENE-BY-SCENE ADAPTATION AT STEP 0** (Derivative Work / DMCA risk even if local 50-year copyright expired). Extract ONLY the real underlying physics/philosophical paradox and invent a **100% original protagonist, cast, setting, and plot** using Section 1 above — or switch to a `[PD-100%]` classic. |
+
+---
+
 ## 2. The 4-Stage Cognitive Ladder (บันได 4 ขั้นที่ทำให้เรื่องยากเข้าใจทันที)
 
 Structure every act (in Full `16:9`) and every Short (`9:16`) along this 4-stage arc:
