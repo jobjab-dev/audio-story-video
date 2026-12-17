@@ -302,6 +302,7 @@ export function computeDryRunSummary(queue, resolved, opts = {}) {
 
   return {
     story: queue.story || "unnamed",
+    styleMode: String(queue?.styleMode || queue?.artStyle || "").trim() || null,
     speedMode,
     pacing: { concurrency: conc, minDelaySec, maxDelaySec, cooldownEvery: cdEvery, cooldownMinSec: cdMinSec, cooldownMaxSec: cdMaxSec },
     totalQueueJobs: (queue.jobs || []).length,
@@ -338,6 +339,9 @@ function printSummary(summary, phaseLabel) {
   console.log(`  Skipped (already done): ${summary.skippedDoneCount}`);
   console.log(`  Delete-to-Retry queue : ${summary.deleteToRetryCount}`);
   const pc = summary.pacing || FLOW_SPEED_PRESETS.normal;
+  if (summary.styleMode) {
+    console.log(`  Style Mode            : ${summary.styleMode} (whole-story lock)`);
+  }
   console.log(`  Speed Mode            : ${summary.speedMode || "normal"} (conc=${pc.concurrency}, delay=${pc.minDelaySec}-${pc.maxDelaySec}s, rest ${pc.cooldownMinSec}-${pc.cooldownMaxSec}s every ${pc.cooldownEvery} jobs)`);
   console.log(`  Guardrails            : Sequential 1-tab CDP | ${pc.minDelaySec}-${pc.maxDelaySec}s jitter | ${pc.cooldownMinSec}-${pc.cooldownMaxSec}s rest x${summary.cooldownBreaks}`);
   console.log(`  Estimated Duration    : ~${summary.estimatedMinutes} min`);
@@ -1137,21 +1141,29 @@ async function runSingleJobOnPage(page, selectors, job, baseDir, runOpts = {}) {
   return { status: "done", output: absOut, ...saved };
 }
 
-function cleanDirectPrompt(rawPrompt, isVideo) {
+export function cleanDirectPrompt(rawPrompt, isVideo = false, styleMode = "") {
   let p = String(rawPrompt || "").trim();
   if (!isVideo) {
     p = p.replace(/^Generate\s+\d+\s+images?\s+in\s+(?:16:9|9:16|1:1)[^:]*:\s*/i, "");
-    const isNonAnime = /\b(?:not\s+anime|non-anime|no\s+anime|mural\s+painting|oil\s+painting|gouache|watercolor|woodblock|photorealistic|painterly)\b/i.test(p);
-    const isTurnaround = /\b(?:turnaround|character\s+sheet|reference\s+sheet|4-view|four-view|three-view)\b/i.test(p);
+    const normalizedStyle = String(styleMode || "").trim().toLowerCase();
+    const isPhotorealistic =
+      normalizedStyle === "photorealistic-cinema" ||
+      /\b(?:photorealistic|live[- ]action|35mm\s+(?:feature\s+)?film\s+still|arri\s+alexa|anamorphic\s+cinema|real\s+human\s+actors|cinema(?:tic)?\s+photography|wardrobe\s+photograph|casting\s+photograph|location\s+photograph)\b/i.test(p);
+    const isNonAnime =
+      isPhotorealistic ||
+      /\b(?:not\s+anime|non-anime|no\s+anime|mural\s+painting|oil\s+painting|gouache|watercolor|woodblock|photorealistic|painterly)\b/i.test(p);
+    const isTurnaround = /\b(?:turnaround|character\s+sheet|reference\s+sheet|casting\s+sheet|wardrobe\s+sheet|4-view|four-view|three-view)\b/i.test(p);
     if (!isNonAnime) {
       p = p.replace(/\b2D\s+comic\s+anime\s+style\b/gi, "2D theatrical anime film style");
       p = p.replace(/\bcomic\s+ink\s+outlines\b/gi, "clean dark-brown anime ink outlines");
       p = p.replace(/\bcomic\s+anime\b/gi, "theatrical anime film");
     }
     if (!isTurnaround && !/no (?:comic|split) panels/i.test(p)) {
-      const prefix = isNonAnime
-        ? "Full-bleed edge-to-edge single continuous cinematic illustration frame, strictly no borders, no split panels, no text, no speech bubbles."
-        : "Full-bleed edge-to-edge anime film frame, strictly no borders, no comic panels, no sound-effect text, no speech bubbles.";
+      const prefix = isPhotorealistic
+        ? "Full-bleed edge-to-edge 35mm live-action feature film still, authentic cinematic photography, strictly no borders, no split panels, no text, no watermark, NOT illustration, NOT painting, NOT anime."
+        : isNonAnime
+          ? "Full-bleed edge-to-edge single continuous cinematic illustration frame, strictly no borders, no split panels, no text, no speech bubbles."
+          : "Full-bleed edge-to-edge anime film frame, strictly no borders, no comic panels, no sound-effect text, no speech bubbles.";
       p = `${prefix} ${p}`;
     }
   } else {
@@ -2375,7 +2387,7 @@ function extractPerItemPairsFromZzl0ze(rawText) {
                 .filter((p) => fs.existsSync(p));
           await attachRefsInDirectMode(page, selectors, refPaths, { isFramesVideo, uploadedInProject });
 
-          const cleanPrompt = cleanDirectPrompt(vj.prompt, true);
+          const cleanPrompt = cleanDirectPrompt(vj.prompt, true, opts.styleMode || "");
           const alnumTail = cleanPrompt.slice(-90).replace(/[^a-z0-9]+/gi, " ").trim().toLowerCase();
           const matchKey = alnumTail.slice(0, 36).trim();
           const matchWords = extractDistinctiveWords(cleanPrompt);
@@ -2613,7 +2625,7 @@ function extractPerItemPairsFromZzl0ze(rawText) {
         continue;
       }
 
-      const cleanPrompt = cleanDirectPrompt(job.prompt, false);
+      const cleanPrompt = cleanDirectPrompt(job.prompt, false, opts.styleMode || "");
       const alnumTail = cleanPrompt.slice(-90).replace(/[^a-z0-9]+/gi, " ").trim().toLowerCase();
       const matchKey = alnumTail.slice(0, 36).trim();
       const matchWords = extractDistinctiveWords(cleanPrompt);
@@ -2858,7 +2870,10 @@ async function main() {
   const { browser, page } = await attachCdpSingleTab(opts.cdp, selectors.flowUrl, hosts);
 
   if (opts.direct) {
-    const doneCount = await runDirectPipeline(page, selectors, resolved.selected, baseDir, state, statePath, opts);
+    const doneCount = await runDirectPipeline(page, selectors, resolved.selected, baseDir, state, statePath, {
+      ...opts,
+      styleMode: String(queue?.styleMode || queue?.artStyle || "").trim()
+    });
     console.log(`\n[DONE] Direct Mode completed ${doneCount} job(s). State saved to ${statePath}`);
     await browser.close().catch(() => {});
     process.exit(0);

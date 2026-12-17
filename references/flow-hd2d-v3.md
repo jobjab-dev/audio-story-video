@@ -17,7 +17,7 @@
 
 ## 2. 3-Phase Reference Pipeline (`flow-queue.json`)
 
-> **Style-First Hard Rule:** Before authoring `flow-queue.json` or running `flow-runner.mjs`, **always ask the user and lock the exact visual art style** (e.g., All-Ages 2D Comic Anime, Warm Gouache Storybook, Dark Ink Noir) so Phase 1 never wastes credits on an unwanted style.
+> **Style-First Hard Rule:** Before authoring `flow-queue.json` or running `flow-runner.mjs`, **always ask the user and lock ONE whole-story visual art style (`styleMode`)** (`2d-theatrical-anime`, `thai-mural-painterly`, `storybook-gouache`, `dark-ink-noir`, **`photorealistic-cinema` (live-action 35mm feature film)**, or `3d-stylized`) in `project-intake.json`, `character-bible.json`, and every `flow-queue*.json` so Phase 1–3 never mix styles or waste credits.
 
 ### 2.0 Full-Story Character Lifecycle Audit & Cross-Project Unique Registry (`character-bible.json` + `characters/`)
 
@@ -67,7 +67,7 @@
 
 ### 2.0B Multi-Genre Visual Craft & Cinematography Law (0 Extra Credits)
 
-1. **Genre-Neutral Art Style + Matching Colab `grade` Preset:** Lock ONE art style at Step 0 (`2D Theatrical Anime`, `Dark Painted / Ink Noir`, `Warm Storybook Gouache`, `Cinematic Concept Art`, `3D Stylized`) and pair it with a Colab GPU `grade` (`cinema-default`, `anime-vibrant`, `noir-dark`, `storybook-warm`, `historical-film`, `scifi-cool`).
+1. **Genre-Neutral Art Style + Matching GPU `grade` Preset:** Lock ONE whole-story art style (`styleMode`) at Step 0 (`2d-theatrical-anime`, `thai-mural-painterly`, `storybook-gouache`, `dark-ink-noir`, **`photorealistic-cinema`**, `3d-stylized`) and pair it with a matching RunPod/Colab GPU `grade` (`cinema-default`, `anime-vibrant`, `noir-dark`, `storybook-warm`, `historical-film`, `scifi-cool`).
 2. **Location Bible & Anti-Repetition Location-Ref Cap (`stories/<slug>/locations/<storyCode>_loc_<place>.png`):** Generate 2–4 master 16:9 sheets ONLY for major real physical places, and attach `locations/<loc>.png` **ONLY on 1–2 Wide Establishing Shots per place** (`<= 15%` per single location ref, `<= 30%` of total stills — strictly enforced by `qa-series.mjs --check-flow`). **NEVER** attach `locations/*.png` to Close-ups, Medium character drama shots, Reverse/Over-the-Shoulder shots, Outdoor scenes, different decades/eras, or **Abstract Concept Cutaways** (never create a physical room master for abstract science/fantasy concepts — Nano Banana treats attached location images as rigid inpainting bases and clones identical room geometry/balconies across shots). For character drama shots, attach **ONLY `characters/*.png`** (max **3** ref chips per still, Google Flow hard limit) so Flow locks face/costume/style while generating 100% fresh backgrounds and angles. For pure concept, macro, deep-space, or non-character shots, use **`mode: "image"`, `references: []`** with explicit shot scale & camera angle (`extreme macro`, `top-down`, `deep cosmic void`, `dramatic low-angle`, `overhead`, era-authentic labs).
 3. **Mandatory Shot Scale Variety (No Flat Lineup Staging):** Vary framing across every part: **`30%` Intimate Emotional Close-Ups** (eyes & expression), **`30%` Over-the-Shoulder / Foreground Framing** (blurred pillars, foliage, or shoulders in foreground to maximize 2.5D depth!), **`20%` Dramatic Low/High Angles**, and **`20%` Wide Establishing Vistas**.
 4. **Directional Rim Lighting in Every Prompt:** Specify directional backlighting / rim light (`golden rim lighting`, `cool moonlight rim`, `volumetric sunbeams`, `atmospheric foreground bokeh`) in every Flow still prompt.
@@ -76,6 +76,30 @@
    - `light`: `day`, `warm`, `sunset`, `golden`, `night`, `storm`, `cold`, `noir`, `mystic`
    - `particles`: `motes`, `embers`, `fireflies`, `petals`, `snow`, `rain`, `mist`
    - `grade` (part-level or scene-level): `cinema-default`, `anime-vibrant`, `noir-dark`, `storybook-warm`, `historical-film`, `scifi-cool`
+
+### 2.0C Photorealistic Live-Action Cinema Mode (`photorealistic-cinema` — Whole-Story Lock)
+
+When the user selects **`photorealistic-cinema` (สไตล์สมจริงแบบภาพยนตร์คนแสดง)** at Step 0, **100% of the entire story** — Phase 1 actor casting & wardrobe sheets, Phase 1 location set-design stills, every Phase 3 `16:9` scene (`part01..partNN`), `9:16` Shorts, Thumbnail, and video prompts — MUST stay strictly inside live-action 35mm cinema photography (visual benchmark: [`examples/photorealistic-cinema-ref.jpg`](examples/photorealistic-cinema-ref.jpg)).
+
+1. **Mandatory Whole-Story Declaration:** Set `"styleMode": "photorealistic-cinema"` in:
+   - `stories/<slug>/project-intake.json`
+   - `stories/<slug>/character-bible.json`
+   - Top-level of **every** `stories/<slug>/flow-queue*.json`
+2. **Phase 1 Actor Casting & Wardrobe Sheet (`characters/<storyCode>_<char>_<stage>.png`):**
+   - Generate as **real live-action film wardrobe & casting studio photography** (full-body front, 3/4, side, back on a neutral grey/warm studio backdrop, real flesh-and-blood actor with authentic natural skin pores, realistic anatomy, real hair strands, genuine handwoven historical fabrics & metal reflections, shot on 85mm cinema prime lens in soft film-studio lighting).
+   - **FORBIDDEN:** drawn turnaround lines, anime/manga eyes, cel-shading, painterly brushstrokes, or 3D CGI plastic skin.
+3. **Phase 1 Location Set-Design Master (`locations/<storyCode>_loc_<place>.png`):**
+   - Generate as a **real live-action feature-film location scouting / production-set photograph** (authentic carved lacquered teak, real stone floor reflections, practical hanging brass/glass lanterns, volumetric natural sunlight through tall windows cutting through subtle incense smoke haze, authentic period murals ONLY as physical background plaster architecture — **ZERO people**, **ZERO illustration/painting brushstrokes**).
+4. **Canonical Phase 3 Live-Action Prompt Bible (Prepend to EVERY Scene Prompt Across Parts `01..NN`):**
+   ```text
+   Full-bleed edge-to-edge 35mm live-action feature film still captured on ARRI Alexa with anamorphic cinema lens, ultra-photorealistic period cinema photography, real human actors with authentic natural skin texture and realistic proportions, genuine handwoven historical fabrics and metallic reflections, practical warm tungsten lanterns and volumetric natural sunlight cutting through subtle atmospheric incense haze, real-world architectural set design, shallow cinematic depth of field, organic 35mm film grain, rich theatrical contrast, strictly live-action photography — NOT anime, NOT cartoon, NOT 2D illustration, NOT oil painting, NOT watercolor, NOT cel-shaded, NOT 3D CGI render, no borders, no split panels, no text, no labels, no watermark.
+   ```
+5. **Video Cutscenes & RunPod GPU `grade` Pairing:**
+   - Video prompts (if enabled) MUST describe live-action cinematography (`slow cinema dolly-in`, `natural actor micro-expressions`, `authentic silk & drifting practical lantern smoke`) — NEVER `"2D anime motion"` or `"painterly motion"`.
+   - Pair `data/partXX.json` ONLY with `grade`: **`cinema-default`**, **`historical-film`**, or **`noir-dark`** (NEVER `anime-vibrant`).
+6. **Automatic Pipeline Enforcement:**
+   - `scripts/flow-runner.mjs` detects `styleMode: "photorealistic-cinema"` (and live-action prompt anchors) in `cleanDirectPrompt()` so it **never** prepends `"anime film frame"` or `"cinematic illustration frame"`.
+   - `scripts/qa-series.mjs --check-flow` hard-fails with `[flow:style-drift]` if any job affirmatively contains anime/illustration/painting/brushwork/CGI terms, and `[flow:style-missing-lock]` if any job omits a photorealistic/live-action photography anchor.
 
 To guarantee **100% character face and costume consistency** across a 1–4 hour story, always run generation in 3 phases with a mandatory human gate after Phase 1:
 

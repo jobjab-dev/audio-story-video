@@ -183,6 +183,36 @@ function extractJobPartNumber(job) {
   return null;
 }
 
+function resolveProjectStyleMode(dirPath, queueObj = null) {
+  const fromQueue = String(queueObj?.styleMode || queueObj?.artStyle || "").trim().toLowerCase();
+  if (fromQueue) return fromQueue;
+  if (!dirPath) return "";
+  for (const fname of ["character-bible.json", "project-intake.json"]) {
+    const fp = path.join(dirPath, fname);
+    if (!fs.existsSync(fp)) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(fp, "utf8"));
+      const val = String(parsed?.styleMode || parsed?.artStyle || "").trim().toLowerCase();
+      if (val) return val;
+    } catch {
+      // ignore invalid JSON here; dedicated auditors report it
+    }
+  }
+  return "";
+}
+
+function stripNegatedStyleClauses(text) {
+  let s = String(text || "");
+  // Remove explicitly negated style lists (e.g. "NOT anime, NOT oil painting, no brushwork, zero cartoon")
+  s = s.replace(/\b(?:not|no|zero|without|never|non[-\s]?)\s+(?:a\s+|an\s+|any\s+)?(?:2d\s+|3d\s+)?(?:theatrical\s+|comic\s+|stylized\s+|storybook\s+|cinematic\s+)?(?:anime|manga|cel[- ]?shad(?:ed|ing)|illustration|animation|oil\s+painting|painting|gouache|watercolor|woodblock|comic\s+ink|cartoon|brushwork|brushstrokes|painterly|cgi(?:\s+render)?|pixar|disney\s+3d)\b/gi, " ");
+  // Allow physical real-world architectural murals on palace/temple plaster walls
+  s = s.replace(/\b(?:classical|traditional|thai|historical|authentic|background|real|plaster|palace|temple|wall)\s+(?:plaster\s+)?murals?(?:\s+paintings?)?\b/gi, " ");
+  return s;
+}
+
+const PHOTOREAL_DRIFT_RE = /\b(?:anime|manga|cel[- ]?shad(?:ed|ing)|2d\s+(?:theatrical|comic|stylized|illustration|animation)|cinematic\s+illustration|oil\s+painting|gouache|watercolor|woodblock|storybook\s+illustration|comic\s+ink|cartoon|brushwork|brushstrokes|painterly|3d\s+cgi|pixar|disney\s+3d)\b/i;
+const PHOTOREAL_ANCHOR_RE = /\b(?:photorealistic|live[- ]action|35mm|film\s+still|cinema(?:tic)?\s+photography|real\s+human|real-world|arri\s+alexa|anamorphic|studio\s+photograph|wardrobe\s+photograph|casting\s+photograph|location\s+photograph)\b/i;
+
 export function auditFlowQueue(queuePath) {
   const report = makeReport();
   if (!queuePath || !fs.existsSync(queuePath)) {
@@ -250,6 +280,10 @@ export function auditFlowQueue(queuePath) {
 
   const ADULT_PROMPT_RE = /\b(?:young man|grown man|adult man|elderly|old man)\b|วัยหนุ่ม|โตเป็นหนุ่ม|วัยชรา/i;
   const CHILD_PROMPT_RE = /\b(?:little boy|young boy|small child|young child)\b|เด็กชาย|วัยเด็ก/i;
+  const projectStyleMode = resolveProjectStyleMode(queueDir, q);
+  if (projectStyleMode === "photorealistic-cinema") {
+    report.info.push(`[flow:style] Enforcing whole-story photorealistic-cinema lock across all queue jobs.`);
+  }
 
   let cutsceneCount = 0;
   let totalVideoCredits = 0;
@@ -320,6 +354,21 @@ export function auditFlowQueue(queuePath) {
     const jobPart = extractJobPartNumber(j);
     const stagesByBase = new Map();
     const promptStr = String(j?.prompt || "");
+
+    if (projectStyleMode === "photorealistic-cinema" && promptStr) {
+      const positiveText = stripNegatedStyleClauses(promptStr);
+      const driftMatch = PHOTOREAL_DRIFT_RE.exec(positiveText);
+      if (driftMatch) {
+        report.errors.push(
+          `[flow:style-drift] ${tag} Story locks styleMode="photorealistic-cinema" but prompt contains non-photorealistic style term "${driftMatch[0]}".`
+        );
+      }
+      if (!PHOTOREAL_ANCHOR_RE.test(promptStr)) {
+        report.errors.push(
+          `[flow:style-missing-lock] ${tag} Story locks styleMode="photorealistic-cinema" but prompt is missing a live-action/photorealistic photography anchor.`
+        );
+      }
+    }
 
     for (const r of refs) {
       registerRefStem(r);
@@ -847,6 +896,12 @@ export function auditScenePart(partPath, ctx = {}) {
   const isV3Hd2d = isHd2dV3Part(data, scenes);
   const checkPacing = Boolean(ctx.checkPacing || isV3Hd2d);
   const validMacros = discoverActionMacros(rootDir || path.resolve(path.dirname(absPart), ".."));
+  const partStyleMode = resolveProjectStyleMode(rootDir || path.resolve(path.dirname(absPart), ".."));
+  if (partStyleMode === "photorealistic-cinema" && String(data.grade || "").toLowerCase() === "anime-vibrant") {
+    report.warnings.push(
+      `[style:grade-mismatch] ${label} uses grade="anime-vibrant" under styleMode="photorealistic-cinema" (use cinema-default, historical-film, or noir-dark).`
+    );
+  }
 
   if (scenes.length === 0) {
     report.errors.push(`[scene:${label}] No scenes array or empty scenes.`);
