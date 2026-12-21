@@ -214,7 +214,7 @@ function buildNotebook(manifest) {
     "    from transformers import AutoImageProcessor, AutoModelForDepthEstimation",
     "    print('[OK] transformers DepthAnything support ready (0-Quota 2.5D Parallax)', flush=True)",
     "except Exception:",
-    "    sh('pip install -q --upgrade transformers accelerate')"
+    "    sh('pip install -q --upgrade \"transformers>=4.44,<4.50\" accelerate')"
   ]);
 
   const cell2 = makeCodeCell([
@@ -1118,6 +1118,10 @@ function buildNotebook(manifest) {
     "        spec_obj = json.load(open(data_json, encoding='utf-8'))",
     "    scenes_list = (spec_obj or {}).get('scenes') or []",
     "    is_full_frame_cinema = len(scenes_list) > 0 and all(len(s.get('cast') or []) == 0 for s in scenes_list)",
+    "",
+    "    if is_full_frame_cinema and not has_cuda and os.environ.get('RUNPOD_REQUIRE_CUDA', '0') == '1':",
+    "        print('[RUNPOD-BAD-CUDA-HOST] Full-frame cinema requires CUDA, refusing slow CPU HyperFrames fallback!', flush=True)",
+    "        sys.exit(42)",
     "",
     "    if is_full_frame_cinema and has_cuda:",
     "        print(f'\\n[FAST-PATH] Full-Frame Anime Cinema detected ({len(scenes_list)} scenes, cast=0) -> 1-Pass CUDA GPU Renderer!', flush=True)",

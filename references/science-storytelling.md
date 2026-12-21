@@ -86,9 +86,7 @@ Our channel's signature identity is **unhurried, deeply immersive `1-hour+` (`60
 ## 4. Full `16:9` vs. Shorts `9:16` Production Contract
 
 ### A. Full `16:9` Science Episodes (`1920×1080`, Zero Extra Tokens Per Part)
-- **SUBTITLES STRICTLY OFF (HARD LAW):** Full `16:9` episodes have **ZERO narration subtitles** (never burn narration captions onto long-form `16:9` videos). Use ONLY:
-  - Opening `title: "ชื่อเรื่อง|คำโปรย"` on Part 01 Scene 1 (scenic, `char: []`), and
-  - Optional `chapter: "บทที่ ๑|ชื่อแนวคิด"` ornamental lower-third on major conceptual transitions.
+- **GLOBAL AUTO-DUB VISUAL LAW (ZERO THAI TEXT ON SCREEN OR THUMBNAIL):** Full `16:9` episodes have **ZERO narration subtitles**, **ZERO Thai opening title card (`part01` scene 1 omits `title`)**, **ZERO Thai `chapter` banner overlays**, and **ZERO Thai text on the `1280×720` Thumbnail** so YouTube Multi-Language Audio / Auto-Dubbing works seamlessly for worldwide audiences. Use pure cinema visuals (plus optional universal numbers/equations/symbols like `1927`, `E=mc²`, `?`, `VS` only) and put localized titles/chapters solely in `YOUTUBE_METADATA.md` (which YouTube translates automatically). Only add Thai on-screen text if the user explicitly opts in (`allowThaiVisualText: true`).
 - **Length & Format (Channel Standard — 1 Hour+ Deep Storytelling):**
   - **Default Target: `~60 minutes` (`1 hour` / `12` five-minute parts / `~46,500` non-whitespace Thai characters)** written act-by-act (`8–10` acts of `4,500–6,000` chars each per Step 0.5), expandable up to **`2–4 hours`** (`24–48` parts) for deep multi-theory journeys or Thematic Science Omnibuses bundling 4–8 interconnected mysteries.
   - **NEVER** compress into a rushed 10–15 minute summary unless the user explicitly asks for a shorter runtime!
@@ -100,9 +98,9 @@ Our channel's signature identity is **unhurried, deeply immersive `1-hour+` (`60
 
 ### B. Science Shorts (`1080×1920`, `9:16` — ONLY `2–3` Quality Shorts, `28–45s` Each)
 - **Quantity Cap (Quality Over Quantity):** Curate **ONLY `2–3` killer Shorts** per 1-hour episode from its strongest paradoxes/twists (NEVER spam 6+ filler Shorts). Every Short exists to spark curiosity and pull viewers into the full 1-hour `16:9` episode via `ctaMode: "related-video"`.
-- **Kinetic Subtitles ON (Shorts ONLY):** Shorts use dead-center single-pop phrase-chunk `captions: [{ at, text }]` (`left: 110px; right: 110px; top: 1350px;`) driven deterministically inside `syncShotDomState` (zero pre-flash / zero double-bounce).
+- **Global Visuals (Subtitles & Thai Hook Banners OFF by Default):** Keep Shorts visually language-neutral (**ZERO Thai Hook Banner and ZERO burned Thai subtitles by default**) for YouTube Auto-Dubbing global reach; opt in only if the user explicitly requests Thai captions/banners.
 - **4-Beat Science Short Structure (Curiosity -> Full Video Pull):**
-  1. **`0–2s` Counterintuitive Paradox Hook:** Open *in medias res* with a jaw-dropping scientific paradox + `hookHideAfter: 3.4` (`hookTop` & `hookBottom` `<= 22` Thai chars each, YouTube `2:3` grid safe).
+  1. **`0–2s` Counterintuitive Paradox Hook:** Open *in medias res* with a jaw-dropping scientific paradox visual (no hardcoded Thai text overlay by default).
   2. **`2–9s` Mini Story Setup:** Drop the protagonist into the scenario (`hero-reveal`, `world-pan`, `medium`, or `prop-hero` — rotate openings via `channel_style_history.json`!).
   3. **`9–24s` Visual Proof & Mechanism Twist:** Reveal the surprising scientific mechanism with `prop-hero` / `extreme-closeup` + Auto-DOF + `.part-hand-prop`.
   4. **`24–35s` Cliffhanger + Related Video CTA:** Leave one bigger unanswered question and trigger `ctaMode: "related-video"` (`กดดูเรื่องเต็มด้านล่าง ▼`) to pull viewers straight into the Full `16:9` episode!
@@ -113,3 +111,19 @@ Our channel's signature identity is **unhurried, deeply immersive `1-hour+` (`60
 - **Voice-First Gate:** Always get user approval on the narration voiceover before slicing audio or building video (never silently swap in robotic unapproved TTS).
 - **Offline `-14 LUFS` Mastering & Real Soundscapes:** Mix approved voiceover via `render-all.ps1 -MasterAudio` (and optional royalty-free ambience/BGM from `assets/audio-library/` via `mix-soundscape.mjs`) — **zero synthetic noise/sine SFX**.
 - **Metadata Hygiene:** Every YouTube/Short title `<= 95` UTF-16 chars, separate YouTube (with `00:00` Chapters) vs. Facebook (zero timestamps) descriptions, verified via `qa-series.mjs --all --check-rig --check-meta --check-shorts --check-diversity`.
+
+---
+
+## 6. Science Channel Growth, Global Packaging & Retention Playbook
+
+Derived from live channel performance benchmarks (*Einstein VS Bohr* `34,676` views vs *Somnium* `154` views) to keep every future science release high-CTR and global-ready:
+
+1. **Channel Audience Focus (No Genre Whiplash):** Stay anchored on **Physics, Cosmos, Quantum Mechanics, Mind-Bending Paradoxes, and Iconic Scientists**. Do **NOT** mix unrelated Thai folklore or fairy tales onto the science channel — alternating unrelated genres fragments YouTube's viewer-seed recommendation graph.
+2. **First-40-Char Title Hook (Curiosity + Recognizable Entity):** Lead every title with a counterintuitive scientific question + mass-recognizable keyword (`ไอน์สไตน์`, `ควอนตัม`, `หลุมดำ`, `NASA`, `VS`, etc.) inside the first 40 UTF-16 chars (mobile feed truncation cutoff). Never lead with obscure historical book titles people do not search for, and avoid sensitive/violent trigger words (`ถูกเผา`) in titles or thumbnails.
+3. **Global Zero-Thai-Text High-Contrast Thumbnail (`1280×720`):**
+   - **0 Thai characters** on the thumbnail so global audiences watching via YouTube Auto-Dubbing click at the same rate as Thai viewers.
+   - Use **bright, high-contrast lighting** (avoid dark chiaroscuro scenes where faces vanish on phone screens), unmistakable recognizable faces or a 2-subject confrontation / dramatic cosmic-physics contrast, optional tiny universal symbols/numbers (`VS`, `?`, `1927`, `E=mc²`), and a clear bottom-right timestamp corner.
+4. **First-30s Paradox Hook & Brisk Visual Retention:**
+   - Start sentence 1 immediately with a high-stakes scientific paradox (never 30 seconds of slow historical chronology or genealogy).
+   - Target brisk visual pacing (**`12–15s/scene` avg**, `18–24` unique shots per 5-minute part), keep **2.5D Depth Parallax** active (`transformers>=4.44,<4.50` pinned in RunPod/Colab), and use a **real motion Veo Cutscene** on at least the opening hook (`0–15s`) whenever Flow credits allow.
+5. **Simultaneous Day-1 Companion Short:** Publish at least 1 visually language-neutral `9:16` companion Short (`short01_9x16.mp4`) on launch day linked via Related Video to seed initial discovery velocity into the `16:9` master.

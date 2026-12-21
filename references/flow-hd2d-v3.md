@@ -309,7 +309,7 @@ Apply these million-subscriber editing rules when authoring `data/partXX.json`:
 3. **HD-2D Multi-Pose Stage + 4–6s Visual Beat Law:**
    - Used for dialogue, travel, tension, and world-building.
    - **MANDATORY:** Trigger at least one visual change every **4–6 seconds** (scene cut, camera shot/track change, `swapPose`, or `beats[].macro`). Never leave a static frame longer than 6 seconds (automatically flagged by `qa-series.mjs`).
-4. **Compact JSON Contract (ZERO inline GSAP/HTML):**
+4. **Compact JSON Contract (ZERO inline GSAP/HTML; ZERO Thai `title`/`chapter` overlays by default for Global YouTube Auto-Dubbing — set `"allowThaiVisualText": true` only if explicitly opted in):**
 
 ```json
 {
@@ -323,7 +323,6 @@ Apply these million-subscriber editing rules when authoring `data/partXX.json`:
       "start": 0,
       "end": 9.2,
       "videoCutscene": { "id": "cs-micro-hook", "transition": "hard_cut", "fillMode": "kenburns" },
-      "title": "ชื่อเรื่อง|คำโปรยสั้น",
       "cast": []
     },
     {
@@ -376,7 +375,7 @@ Apply these million-subscriber editing rules when authoring `data/partXX.json`:
 
 ### 1-Pass Colab GPU Cinema Renderer (`scripts/pack-colab.mjs` -> `render_colab.ipynb`)
 - For Full-Frame Anime Cinema parts (`all scenes have cast: []`) — in **both `hybrid-i2v` and `all-i2v` modes**, including **native `9:16` (`1080×1920 @ 60fps`) Cliffhanger-Teaser Shorts (`data/shortXX.json` with `width: 1080, height: 1920`)** — package the project via `node scripts\pack-colab.mjs --project <dir>` and run `render_colab.ipynb` on Google Colab GPU (free T4 or L4).
-- Cell 3 (16:9 parts) and Cell 4 (9:16 Shorts) auto-detect `cast: []` + CUDA and render directly in **1 GPU pass** (`PyTorch CUDA F.grid_sample` + **0-Quota 2.5D Depth Parallax via `Depth Anything V2` (`ENABLE_25D_PARALLAX = True`) with 2-step ray-marching depth displacement & subtle Optical Bokeh DOF** + BT.709 GPU `yuv420p` + `h264_nvenc` at `~50–85fps` on free T4), streaming Veo MP4 clips with `[0.75x–1.15x]` speed clamp + 6% Ken-Burns tail, crisp Thai Title Card overlay (fading at `3.8s` on 9:16 Shorts), golden dust motes, crossfades, live progress/ETA, Auto-Resume, and **0.000s audio drift** (falling back automatically to HyperFrames when any scene has 3D `cast.length > 0`).
+- Cell 3 (16:9 parts) and Cell 4 (9:16 Shorts) auto-detect `cast: []` + CUDA and render directly in **1 GPU pass** (`PyTorch CUDA F.grid_sample` + **0-Quota 2.5D Depth Parallax via `Depth Anything V2` (`ENABLE_25D_PARALLAX = True`, pinned `transformers>=4.44,<4.50`) with 2-step ray-marching depth displacement & subtle Optical Bokeh DOF** + BT.709 GPU `yuv420p` + `h264_nvenc` at `~50–85fps` on free T4), streaming Veo MP4 clips with `[0.75x–1.15x]` speed clamp + 6% Ken-Burns tail, optional title overlay (**OFF by default — ZERO Thai text on opening frames & Shorts for Global YouTube Auto-Dubbing unless explicitly opted in**), golden dust motes, crossfades, live progress/ETA, Auto-Resume, and **0.000s audio drift** (falling back automatically to HyperFrames when any scene has 3D `cast.length > 0`).
 
 ---
 
@@ -390,4 +389,4 @@ Apply these million-subscriber editing rules when authoring `data/partXX.json`:
      - **Hard Cliffhanger Cut:** **NEVER spoil the ending!** Stop right at the climax/turning point so viewers tap YouTube's Related Video link to watch the full `16:9` story.
      - **Handoff Gate:** Deliver the script to the user to voice with their approved narrator (`audio/chunks/short01.m4a`, zero `edge-tts`) before generating Short visuals.
   2. **User-Supplied Short Audio / External Short:** Accept a pre-made Short voiceover or clip provided by the user directly.
-- **Visuals & Character Lock:** Lock every `9:16` keyframe strictly to the matching age stage in `character-bible.json` & `stories/<slug>/characters/<storyCode>_<char>_<stage>.png` (zero lazy 16:9 crop; quote Veo credits before `9:16` I2V jobs; Shot-1 Hook Banner fades at `3.6–4.2s`, subtitles OFF by default).
+- **Visuals & Character Lock:** Lock every `9:16` keyframe strictly to the matching age stage in `character-bible.json` & `stories/<slug>/characters/<storyCode>_<char>_<stage>.png` (zero lazy 16:9 crop; quote Veo credits before `9:16` I2V jobs; **ZERO Thai Hook Banner and subtitles OFF by default** for Global YouTube Auto-Dubbing unless explicitly opted in).

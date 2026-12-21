@@ -1118,6 +1118,19 @@ export function auditScenePart(partPath, ctx = {}) {
       }
     }
 
+    // Global Language-Neutral Visuals Guardrail (YouTube Multi-Language Audio / Auto-Dubbing):
+    // Warn if on-screen Thai title or chapter overlays are authored unless allowThaiVisualText=true.
+    if (!data.allowThaiVisualText) {
+      for (const field of ["title", "chapter"]) {
+        const val = typeof s[field] === "string" ? s[field].trim() : "";
+        if (val && /[\u0E00-\u0E7F]/.test(val)) {
+          report.warnings.push(
+            `[global-visuals:${label}#${idx + 1}] Thai text in "${field}" ("${val.slice(0, 40)}") — omit on-screen Thai title/chapter text for Global YouTube Auto-Dubbing (set "allowThaiVisualText": true to opt in).`
+          );
+        }
+      }
+    }
+
     // Anti-Bounce Camera Guardrail: flag periodic punch_zoom / shake spam
     if (Array.isArray(s.beats) && s.beats.length > 0) {
       let bounceCount = 0;
