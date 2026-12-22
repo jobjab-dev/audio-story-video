@@ -32,12 +32,12 @@ const COMBO_COOLDOWN_TTL_MS = 24 * 3600_000;
 const MAX_CUDA_FAILOVER_ATTEMPTS = 4;
 
 const COMMUNITY_GPU_PRIORITY = [
-  "NVIDIA GeForce RTX 4090",
-  "NVIDIA GeForce RTX 3090",
   "NVIDIA RTX 4000 Ada Generation",
+  "NVIDIA GeForce RTX 3090",
   "NVIDIA RTX A4500",
   "NVIDIA RTX A4000",
-  "NVIDIA L4"
+  "NVIDIA L4",
+  "NVIDIA GeForce RTX 4090"
 ];
 
 const SECURE_GPU_PRIORITY = [
@@ -84,10 +84,11 @@ Options:
   --only <all|long|shorts>  Render scope (default: all; use "shorts" to re-render 9:16 Shorts only)
   --overwrite-remote        Delete existing remote target MP4(s) on Drive before rendering
   --fps <30|60>             Optional FPS override (30fps cuts time, cost & file size by ~50%)
-  --gpu <auto|gpuId>        GPU model ID or "auto" (default: auto -> RTX 4090 -> 3090 -> Ada -> L4)
+  --gpu <auto|gpuId>        GPU model ID or "auto" (default: auto -> 4000 Ada -> 3090 -> A4500 -> A4000 -> L4)
+  --gpu-count <auto|1|2|4>  Multi-GPU parallel rendering (default: auto -> 4->2->1 for >=8 parts (2 workers/GPU + BG upload + local concat), 2->1 for >=3)
   --cloud <ALL|COMMUNITY|SECURE>
                             Cloud tier preference (default: ALL = COMMUNITY first, SECURE fallback)
-  --max-price <usd>         Hard hourly price cap in USD/hr (default: 0.60)
+  --max-price <usd>         Hard hourly price cap in USD/hr per GPU (default: 0.35 — blocks overpriced 4090s)
   --max-hours <hours>       Hard pod stopAt safety deadline in hours (default: 2.0)
   --disk <gb>               Ephemeral container disk in GB (default: 50)
   --image <dockerImage>     Override Docker image (default: ${DEFAULT_IMAGE_CU124})
@@ -112,8 +113,9 @@ function parseArgs(argv) {
     overwriteRemote: false,
     fps: 0,
     gpu: "auto",
+    gpuCount: "auto",
     cloud: "ALL",
-    maxPrice: 0.6,
+    maxPrice: 0.35,
     maxHours: 2.0,
     disk: 50,
     image: "",
@@ -165,6 +167,17 @@ function parseArgs(argv) {
       opts.fps = Math.max(1, Math.min(120, Number(argv[++i]) || 0));
     } else if (a === "--gpu" && argv[i + 1]) {
       opts.gpu = argv[++i].trim();
+    } else if ((a === "--gpu-count" || a === "--num-gpus") && argv[i + 1]) {
+      const gc = argv[++i].trim().toLowerCase();
+      if (gc === "auto") {
+        opts.gpuCount = "auto";
+      } else {
+        const n = Number(gc);
+        if (![1, 2, 3, 4, 8].includes(n)) {
+          throw new Error(`Invalid ${a} "${gc}". Expected auto, 1, 2, 4, or 8.`);
+        }
+        opts.gpuCount = n;
+      }
     } else if (a === "--cloud" && argv[i + 1]) {
       const c = argv[++i].trim().toUpperCase();
       if (!["ALL", "COMMUNITY", "SECURE"].includes(c)) {
@@ -172,7 +185,7 @@ function parseArgs(argv) {
       }
       opts.cloud = c;
     } else if (a === "--max-price" && argv[i + 1]) {
-      opts.maxPrice = Math.max(0.05, Number(argv[++i]) || 0.6);
+      opts.maxPrice = Math.max(0.05, Number(argv[++i]) || 0.35);
     } else if (a === "--max-hours" && argv[i + 1]) {
       opts.maxHours = Math.max(0.25, Math.min(12, Number(argv[++i]) || 2.0));
     } else if (a === "--disk" && argv[i + 1]) {
@@ -589,6 +602,31 @@ function buildGpuCandidates(gpus, opts, blacklist = null) {
   return [...fresh, ...cooled];
 }
 
+function resolveGpuCountCascade(opts) {
+  if (opts.only === "shorts") return [1];
+  let partCount = 0;
+  try {
+    const buildDir = path.join(opts.projectDir, "build");
+    if (fs.existsSync(buildDir)) {
+      partCount = fs
+        .readdirSync(buildDir)
+        .filter((d) => /^part\d+(?:_hd2d)?$/i.test(d) && fs.statSync(path.join(buildDir, d)).isDirectory()).length;
+    }
+  } catch {
+    // ignore
+  }
+  if (opts.gpuCount === "auto") {
+    if (partCount >= 8) return [4, 2, 1];
+    if (partCount >= 3) return [2, 1];
+    return [1];
+  }
+  const req = Number(opts.gpuCount) || 1;
+  if (req >= 8) return [8, 4, 2, 1];
+  if (req >= 4) return [4, 2, 1];
+  if (req >= 2) return [2, 1];
+  return [1];
+}
+
 function resolveContainerImageAndCuda(gpuId, customImage) {
   const isBlackwell = /5090|5080|B200|B100|Blackwell/i.test(gpuId || "");
   if (customImage) {
@@ -610,10 +648,14 @@ function buildBootstrapCommand(requireCuda = true) {
         "err = ''",
         "try:",
         "    if torch.cuda.is_available():",
-        "        x = torch.zeros((16, 16), device='cuda')",
-        "        ok = (float((x + 1).sum().item()) == 256.0)",
-        "        if not ok:",
-        "            err = 'unexpected tensor sum on CUDA'",
+        "        n_dev = torch.cuda.device_count()",
+        "        ok = n_dev > 0",
+        "        for i in range(n_dev):",
+        "            x = torch.zeros((16, 16), device=f'cuda:{i}')",
+        "            if float((x + 1).sum().item()) != 256.0:",
+        "                ok = False",
+        "                err = f'unexpected tensor sum on cuda:{i}'",
+        "                break",
         "    else:",
         "        err = 'torch.cuda.is_available() == False'",
         "except Exception as e:",
@@ -621,7 +663,7 @@ function buildBootstrapCommand(requireCuda = true) {
         "if not ok:",
         "    print(f'[RUNPOD-BAD-CUDA-HOST] CUDA compute check failed: {err}', flush=True)",
         "    sys.exit(42)",
-        "print(f'[RUNPOD-CUDA-OK] {torch.cuda.get_device_name(0)} (torch {torch.__version__}, cuda {torch.version.cuda})', flush=True)",
+        "print(f'[RUNPOD-CUDA-OK] {torch.cuda.device_count()}x {torch.cuda.get_device_name(0)} (torch {torch.__version__}, cuda {torch.version.cuda})', flush=True)",
         "PY"
       ]
     : ["echo '[RUNPOD-BOOT] CUDA fail-fast guard disabled (--allow-cpu-fallback)'"];
@@ -987,37 +1029,112 @@ function detectMidVideoBlackScenes(mp4Path, minDurSec = 1.2) {
   return bad;
 }
 
+function concatPartsLocally(outDir, partFiles) {
+  const sorted = [...partFiles].sort((a, b) => {
+    const na = Number((path.basename(a).match(/part(\d+)/i) || [])[1] || 0);
+    const nb = Number((path.basename(b).match(/part(\d+)/i) || [])[1] || 0);
+    return na - nb;
+  });
+  const fullDest = path.join(outDir, "full_story_16x9.mp4");
+  if (sorted.length === 1) {
+    fs.copyFileSync(sorted[0], fullDest);
+    console.log(`[runpod-runner] [LOCAL-CONCAT] Single part -> copied to ${fullDest}`);
+    return fullDest;
+  }
+  const concatListPath = path.join(outDir, "concat_list.txt");
+  const listBody = sorted.map((p) => `file '${path.basename(p).replace(/'/g, "'\\''")}'`).join("\n") + "\n";
+  fs.writeFileSync(concatListPath, listBody, "utf8");
+  console.log(`[runpod-runner] [LOCAL-CONCAT] Merging ${sorted.length} parts free on local PC -> ${fullDest}...`);
+  const t0 = Date.now();
+  const res = spawnSync(
+    "ffmpeg",
+    ["-y", "-f", "concat", "-safe", "0", "-i", concatListPath, "-c", "copy", "-movflags", "+faststart", fullDest],
+    { cwd: outDir, encoding: "utf8", timeout: 15 * 60_000 }
+  );
+  if (res.status !== 0 || !fs.existsSync(fullDest) || fs.statSync(fullDest).size < 100_000) {
+    const stderrTail = String(res.stderr || "").slice(-600);
+    throw new Error(`Local ffmpeg concat failed (exit=${res.status}): ${stderrTail}`);
+  }
+  try { fs.unlinkSync(concatListPath); } catch {}
+  const sec = ((Date.now() - t0) / 1000).toFixed(1);
+  const info = probeMp4Local(fullDest);
+  console.log(`[runpod-runner] [LOCAL-CONCAT OK] full_story_16x9.mp4 built in ${sec}s (${info || "verified"})`);
+  return fullDest;
+}
+
 function downloadRenderedOutputs(rcloneBin, remote, projectName, outDir, onlyMode = "all") {
   fs.mkdirSync(outDir, { recursive: true });
   const remoteRenders = `${remote}:hf-render/${projectName}/renders`;
   const rawList = runRclone(rcloneBin, ["lsjson", remoteRenders], `lsjson ${remoteRenders}`, 60_000);
-  const items = JSON.parse(rawList || "[]");
-  const targets = items.filter((it) => {
-    if (it.IsDir) return false;
-    if (onlyMode === "shorts") return /^short\d+_9x16\.mp4$/i.test(it.Name);
-    if (onlyMode === "long") return /^full_story_16x9\.mp4$/i.test(it.Name);
-    return /^full_story_16x9\.mp4$/i.test(it.Name) || /^short\d+_9x16\.mp4$/i.test(it.Name);
-  });
-  if (targets.length === 0) {
-    throw new Error(`No matching final MP4 files (only=${onlyMode}) found in ${remoteRenders}`);
-  }
+  const items = JSON.parse(rawList || "[]").filter((it) => !it.IsDir);
+
+  const hasFullRemote = items.some((it) => /^full_story_16x9\.mp4$/i.test(it.Name));
+  const partItems = items
+    .filter((it) => /^part\d+_16x9\.mp4$/i.test(it.Name))
+    .sort((a, b) => Number((a.Name.match(/part(\d+)/i) || [])[1] || 0) - Number((b.Name.match(/part(\d+)/i) || [])[1] || 0));
+  const shortItems = items
+    .filter((it) => /^short\d+_9x16\.mp4$/i.test(it.Name))
+    .sort((a, b) => Number((a.Name.match(/short(\d+)/i) || [])[1] || 0) - Number((b.Name.match(/short(\d+)/i) || [])[1] || 0));
+
+  const wantLong = onlyMode === "all" || onlyMode === "long";
+  const wantShorts = onlyMode === "all" || onlyMode === "shorts";
+
   const downloaded = [];
-  for (const it of targets) {
-    const dest = path.join(outDir, it.Name);
-    const mb = (Number(it.Size || 0) / (1024 * 1024)).toFixed(2);
-    console.log(`[runpod-runner] Downloading ${it.Name} (${mb} MB) -> ${dest}...`);
-    runRclone(rcloneBin, ["copyto", `${remoteRenders}/${it.Name}`, dest], `copyto ${it.Name}`, 30 * 60_000);
-    const info = probeMp4Local(dest);
-    console.log(`[runpod-runner] [OK] ${it.Name}${info ? ` (${info})` : ""}`);
-    if (/^short\d+_9x16\.mp4$/i.test(it.Name)) {
+
+  if (wantLong) {
+    if (hasFullRemote) {
+      const it = items.find((x) => /^full_story_16x9\.mp4$/i.test(x.Name));
+      const dest = path.join(outDir, it.Name);
+      const mb = (Number(it.Size || 0) / (1024 * 1024)).toFixed(2);
+      console.log(`[runpod-runner] Downloading ${it.Name} (${mb} MB) -> ${dest}...`);
+      runRclone(rcloneBin, ["copyto", `${remoteRenders}/${it.Name}`, dest], `copyto ${it.Name}`, 30 * 60_000);
+      const info = probeMp4Local(dest);
+      console.log(`[runpod-runner] [OK] ${it.Name}${info ? ` (${info})` : ""}`);
+      downloaded.push(dest);
+    } else if (partItems.length > 0) {
+      const totalMb = (partItems.reduce((acc, it) => acc + Number(it.Size || 0), 0) / (1024 * 1024)).toFixed(1);
+      console.log(`[runpod-runner] Downloading ${partItems.length} rendered part(s) (${totalMb} MB) in parallel -> ${outDir}...`);
+      runRclone(
+        rcloneBin,
+        ["copy", remoteRenders, outDir, "--include", "part*_16x9.mp4", "--transfers", "6", "--checkers", "8"],
+        `copy ${partItems.length} parts`,
+        40 * 60_000
+      );
+      const localParts = [];
+      for (const it of partItems) {
+        const p = path.join(outDir, it.Name);
+        if (!fs.existsSync(p) || fs.statSync(p).size < 10_000) {
+          throw new Error(`Downloaded part missing or empty: ${p}`);
+        }
+        localParts.push(p);
+      }
+      const fullDest = concatPartsLocally(outDir, localParts);
+      downloaded.push(fullDest);
+    } else {
+      throw new Error(`No full_story_16x9.mp4 or partXX_16x9.mp4 files found in ${remoteRenders}`);
+    }
+  }
+
+  if (wantShorts) {
+    for (const it of shortItems) {
+      const dest = path.join(outDir, it.Name);
+      const mb = (Number(it.Size || 0) / (1024 * 1024)).toFixed(2);
+      console.log(`[runpod-runner] Downloading ${it.Name} (${mb} MB) -> ${dest}...`);
+      runRclone(rcloneBin, ["copyto", `${remoteRenders}/${it.Name}`, dest], `copyto ${it.Name}`, 30 * 60_000);
+      const info = probeMp4Local(dest);
+      console.log(`[runpod-runner] [OK] ${it.Name}${info ? ` (${info})` : ""}`);
       const blackScenes = detectMidVideoBlackScenes(dest, 1.2);
       if (blackScenes.length > 0) {
         const desc = blackScenes.map((b) => `${b.start.toFixed(1)}s-${b.end.toFixed(1)}s (${b.duration.toFixed(1)}s)`).join(", ");
         throw new Error(`Black screen detected in ${it.Name}: ${desc}! Refusing to mark render successful.`);
       }
       console.log(`[runpod-runner] [BLACKDETECT PASS] ${it.Name}: 0 mid-video black scenes`);
+      downloaded.push(dest);
     }
-    downloaded.push(dest);
+  }
+
+  if (downloaded.length === 0) {
+    throw new Error(`No matching final MP4 files (only=${onlyMode}) found in ${remoteRenders}`);
   }
   return downloaded;
 }
@@ -1140,7 +1257,8 @@ async function handleRender(opts) {
   console.log(`\n[runpod-runner] Project      : ${opts.projectName} (${opts.projectDir})`);
   console.log(`[runpod-runner] Bundle ZIP   : ${zipPath} (${zipMb} MB)`);
   console.log(`[runpod-runner] rclone       : ${rcloneBin} (remote=${remote}:)`);
-  console.log(`[runpod-runner] Target GPU   : ${opts.gpu} | cloud=${opts.cloud} | maxPrice=$${opts.maxPrice.toFixed(2)}/hr | stopAt=${stopAtIso}`);
+  const gpuCountCascade = resolveGpuCountCascade(opts);
+  console.log(`[runpod-runner] Target GPU   : ${opts.gpu} | count=${opts.gpuCount} (cascade: ${gpuCountCascade.join("->")}) | cloud=${opts.cloud} | maxPrice=$${opts.maxPrice.toFixed(2)}/hr/GPU | stopAt=${stopAtIso}`);
   console.log(`[runpod-runner] Render Scope : only=${opts.only} | overwriteRemote=${opts.overwriteRemote} | fps=${opts.fps > 0 ? `${opts.fps}fps` : "default"} | disk=${opts.disk}GB`);
 
   if (!apiKey) {
@@ -1199,6 +1317,7 @@ async function handleRender(opts) {
 
   let createdPod = null;
   let chosenCandidate = null;
+  let chosenGpuCount = 1;
   let streamResult = { finalStatus: "UNKNOWN", doneMarkerSeen: false, badHostReason: "", hostMeta: {} };
   let tStart = Date.now();
   let hourlyUsd = 0;
@@ -1216,54 +1335,61 @@ async function handleRender(opts) {
       );
     }
 
-    for (const cand of attemptCandidates) {
-      const { image, minCudaVersion } = resolveContainerImageAndCuda(cand.gpuId, opts.image);
-      const env = {
-        NVIDIA_DRIVER_CAPABILITIES: "all",
-        PYTHONUNBUFFERED: "1",
-        PROJECT_NAME: opts.projectName,
-        RCLONE_REMOTE: remote,
-        RCLONE_CONF_B64: rcloneConfB64,
-        RENDER_ONLY: opts.only,
-        RUNPOD_REQUIRE_CUDA: requireCuda ? "1" : "0"
-      };
-      if (opts.fps > 0) env.RENDER_FPS = String(opts.fps);
+    for (const gpuCount of gpuCountCascade) {
+      if (createdPod?.id) break;
+      for (const cand of attemptCandidates) {
+        const { image, minCudaVersion } = resolveContainerImageAndCuda(cand.gpuId, opts.image);
+        const env = {
+          NVIDIA_DRIVER_CAPABILITIES: "all",
+          PYTHONUNBUFFERED: "1",
+          PROJECT_NAME: opts.projectName,
+          RCLONE_REMOTE: remote,
+          RCLONE_CONF_B64: rcloneConfB64,
+          RENDER_ONLY: opts.only,
+          RUNPOD_REQUIRE_CUDA: requireCuda ? "1" : "0",
+          RUNPOD_GPU_COUNT: String(gpuCount),
+          RUNPOD_LOCAL_CONCAT: "1"
+        };
+        if (opts.fps > 0) env.RENDER_FPS = String(opts.fps);
 
-      const payload = {
-        name: safePodName,
-        image,
-        cloud: cand.cloud,
-        gpu: {
-          id: cand.gpuId,
-          count: 1,
-          minCudaVersion,
-          minVcpuCountPerGpu: 4,
-          minRamPerGpu: 16
-        },
-        disk: opts.disk,
-        stopAt: stopAtIso,
-        restarts: {
-          policy: "NEVER",
-          terminateOnExit: true
-        },
-        entrypoint: ["/bin/bash", "-lc"],
-        cmd: [bootstrapCmd],
-        env
-      };
+        const payload = {
+          name: safePodName,
+          image,
+          cloud: cand.cloud,
+          gpu: {
+            id: cand.gpuId,
+            count: gpuCount,
+            minCudaVersion,
+            minVcpuCountPerGpu: 4,
+            minRamPerGpu: 16
+          },
+          disk: opts.disk,
+          stopAt: stopAtIso,
+          restarts: {
+            policy: "NEVER",
+            terminateOnExit: true
+          },
+          entrypoint: ["/bin/bash", "-lc"],
+          cmd: [bootstrapCmd],
+          env
+        };
 
-      try {
-        console.log(
-          `\n[runpod-runner] [Attempt ${attempt}/${MAX_CUDA_FAILOVER_ATTEMPTS}] Creating pod "${safePodName}" on ${cand.gpuId} (${cand.cloud}, $${cand.hourlyUsd.toFixed(2)}/hr)...`
-        );
-        const { data } = await runpodFetch(apiKey, "/pods", {
-          method: "POST",
-          body: JSON.stringify(payload)
-        });
-        createdPod = data;
-        chosenCandidate = cand;
-        break;
-      } catch (err) {
-        console.warn(`[runpod-runner] [WARN] Candidate ${cand.gpuId} (${cand.cloud}) rejected: ${err.message}`);
+        try {
+          const totalEstHr = cand.hourlyUsd * gpuCount;
+          console.log(
+            `\n[runpod-runner] [Attempt ${attempt}/${MAX_CUDA_FAILOVER_ATTEMPTS}] Creating pod "${safePodName}" on ${gpuCount}x ${cand.gpuId} (${cand.cloud}, $${totalEstHr.toFixed(2)}/hr total)...`
+          );
+          const { data } = await runpodFetch(apiKey, "/pods", {
+            method: "POST",
+            body: JSON.stringify(payload)
+          });
+          createdPod = data;
+          chosenCandidate = cand;
+          chosenGpuCount = gpuCount;
+          break;
+        } catch (err) {
+          console.warn(`[runpod-runner] [WARN] Candidate ${gpuCount}x ${cand.gpuId} (${cand.cloud}) rejected: ${err.message}`);
+        }
       }
     }
 
@@ -1273,9 +1399,9 @@ async function handleRender(opts) {
 
     const podId = createdPod.id;
     tStart = Date.now();
-    hourlyUsd = Number(createdPod.cost || chosenCandidate.hourlyUsd || 0);
+    hourlyUsd = Number(createdPod.cost || (chosenCandidate.hourlyUsd * chosenGpuCount) || 0);
     console.log(
-      `[runpod-runner] [OK] Pod created: ${podId} (${chosenCandidate.gpuId}, ${chosenCandidate.cloud}, $${hourlyUsd.toFixed(2)}/hr)`
+      `[runpod-runner] [OK] Pod created: ${podId} (${chosenGpuCount}x ${chosenCandidate.gpuId}, ${chosenCandidate.cloud}, $${hourlyUsd.toFixed(2)}/hr total)`
     );
     console.log(
       `[runpod-runner] Auto-terminate ON (restarts.terminateOnExit=true, stopAt=${stopAtIso}, CUDA guard=${requireCuda ? "ON" : "OFF"})`
@@ -1311,6 +1437,7 @@ async function handleRender(opts) {
       recordBadHost({
         podId,
         gpuId: chosenCandidate.gpuId,
+        gpuCount: chosenGpuCount,
         cloud: chosenCandidate.cloud,
         dataCenterId: createdPod.dataCenterId || "",
         gpuUuid: streamResult.hostMeta?.uuid || "",

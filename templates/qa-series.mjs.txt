@@ -1209,6 +1209,55 @@ export function auditScenePart(partPath, ctx = {}) {
     );
   }
 
+  // HARD GUARD 1: Reject uniform fixed-interval scene grids (e.g. 20.0s, 20.0s, 20.0s...)
+  if (scenes.length >= 4) {
+    const nonFinalLens = scenes
+      .slice(0, -1)
+      .map((s) => Number(s.end) - Number(s.start))
+      .filter((x) => Number.isFinite(x) && x > 0);
+    if (nonFinalLens.length >= 3) {
+      const minL = Math.min(...nonFinalLens);
+      const maxL = Math.max(...nonFinalLens);
+      if (maxL - minL <= 0.25) {
+        report.errors.push(
+          `[sync:${label}] Uniform fixed-interval scene grid detected (${minL.toFixed(2)}s–${maxL.toFixed(2)}s across ${nonFinalLens.length} scenes) — NEVER divide parts into equal time blocks; snap scene boundaries to actual narration timestamps in transcripts/parts_compact/${path.basename(absPart, ".json")}.txt.`
+        );
+      }
+    }
+  }
+
+  // HARD GUARD 2: Verify internal scene cuts snap to real narration cue boundaries in transcripts/parts_compact/<part>.txt
+  if (rootDir && scenes.length >= 3) {
+    const baseName = path.basename(absPart, ".json");
+    const txPath = path.join(rootDir, "transcripts", "parts_compact", `${baseName}.txt`);
+    if (fs.existsSync(txPath)) {
+      const cueBounds = [];
+      const txLines = fs.readFileSync(txPath, "utf8").split(/\r?\n/);
+      for (const rawLine of txLines) {
+        const line = rawLine.trim();
+        if (!line || !line.includes("|")) continue;
+        const tsPart = line.split("|")[0];
+        const m = tsPart.match(/^([0-9]+(?:\.[0-9]+)?)-([0-9]+(?:\.[0-9]+)?)$/);
+        if (m) {
+          cueBounds.push(Number(m[1]), Number(m[2]));
+        }
+      }
+      if (cueBounds.length >= 4) {
+        const internalCuts = scenes.slice(1).map((s) => Number(s.start)).filter((x) => Number.isFinite(x));
+        let aligned = 0;
+        for (const cut of internalCuts) {
+          if (cueBounds.some((b) => Math.abs(b - cut) <= 0.6)) aligned++;
+        }
+        const ratio = internalCuts.length > 0 ? aligned / internalCuts.length : 1;
+        if (internalCuts.length >= 3 && ratio < 0.7) {
+          report.errors.push(
+            `[sync:${label}] Only ${aligned}/${internalCuts.length} (${Math.round(ratio * 100)}%) internal scene cuts align within 0.6s of transcripts/parts_compact/${baseName}.txt cue boundaries (min 70%) — re-sync scene start/end to real narration timestamps.`
+          );
+        }
+      }
+    }
+  }
+
   // Optional ffprobe audio duration check
   if (checkAudio && rootDir) {
     const baseName = path.basename(absPart, ".json");
