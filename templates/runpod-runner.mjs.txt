@@ -1,0 +1,1411 @@
+#!/usr/bin/env node
+/**
+ * runpod-runner.mjs — 1-Command RunPod REST API v2 RTX 4090 GPU Auto-Renderer
+ *
+ * Zero Chrome, zero Colab limits, zero egress fees (via rclone -> Google Drive),
+ * zero idle billing (restarts.terminateOnExit=true + stopAt safety deadline + DELETE cleanup),
+ * and automatic Google Drive cleanup after verified local download.
+ *
+ * One-time setup:
+ *   node scripts/runpod-runner.mjs --init <RUNPOD_API_KEY>
+ *
+ * Usage:
+ *   node scripts/runpod-runner.mjs --project stories/<slug>
+ *   node scripts/runpod-runner.mjs --project stories/<slug> --fps 30
+ *   node scripts/runpod-runner.mjs --gpus
+ *   node scripts/runpod-runner.mjs --cleanup
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const WORKSPACE_ROOT = path.resolve(__dirname, "..");
+const ENV_RUNPOD_PATH = path.join(WORKSPACE_ROOT, ".env.runpod");
+const BAD_HOSTS_PATH = path.join(WORKSPACE_ROOT, ".runpod-bad-hosts.json");
+const RUNPOD_API_BASE = "https://api.runpod.io/v2";
+const THB_PER_USD = 35;
+const HOST_BLACKLIST_TTL_MS = 7 * 24 * 3600_000;
+const COMBO_COOLDOWN_TTL_MS = 24 * 3600_000;
+const MAX_CUDA_FAILOVER_ATTEMPTS = 4;
+
+const COMMUNITY_GPU_PRIORITY = [
+  "NVIDIA GeForce RTX 4090",
+  "NVIDIA GeForce RTX 3090",
+  "NVIDIA RTX 4000 Ada Generation",
+  "NVIDIA RTX A4500",
+  "NVIDIA RTX A4000",
+  "NVIDIA L4"
+];
+
+const SECURE_GPU_PRIORITY = [
+  "NVIDIA RTX 4000 Ada Generation",
+  "NVIDIA RTX A4500",
+  "NVIDIA RTX A4000",
+  "NVIDIA GeForce RTX 3090",
+  "NVIDIA A40"
+];
+
+const SHOWCASE_GPU_IDS = [
+  "NVIDIA GeForce RTX 4090",
+  "NVIDIA GeForce RTX 3090",
+  "NVIDIA RTX 4000 Ada Generation",
+  "NVIDIA RTX A4500",
+  "NVIDIA RTX A4000",
+  "NVIDIA L4",
+  "NVIDIA L40S",
+  "NVIDIA GeForce RTX 5090"
+];
+
+const DEFAULT_IMAGE_CU124 = "runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04";
+const DEFAULT_IMAGE_CU128 = "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404";
+
+function printHelp() {
+  console.log(`
+RunPod REST API v2 GPU Auto-Renderer (1-Command, 0 Chrome, Auto-Terminate)
+
+One-Time Setup:
+  node scripts/runpod-runner.mjs --init <RUNPOD_API_KEY>
+
+Render a Story:
+  node scripts/runpod-runner.mjs --project stories/<slug>
+  node scripts/runpod-runner.mjs --project stories/<slug> --fps 30
+
+Utilities:
+  node scripts/runpod-runner.mjs --gpus             Show live RTX 4090/3090/L4 prices & availability
+  node scripts/runpod-runner.mjs --cleanup          Terminate any leftover hf-render-* pods
+  node scripts/runpod-runner.mjs --blacklist        Show active blacklisted bad CUDA hosts/drivers
+  node scripts/runpod-runner.mjs --clear-blacklist  Clear all entries in .runpod-bad-hosts.json
+
+Options:
+  --project <path|slug>     Story folder (e.g. stories/quantum_einstein_bohr_reel)
+  --only <all|long|shorts>  Render scope (default: all; use "shorts" to re-render 9:16 Shorts only)
+  --overwrite-remote        Delete existing remote target MP4(s) on Drive before rendering
+  --fps <30|60>             Optional FPS override (30fps cuts time, cost & file size by ~50%)
+  --gpu <auto|gpuId>        GPU model ID or "auto" (default: auto -> RTX 4090 -> 3090 -> Ada -> L4)
+  --cloud <ALL|COMMUNITY|SECURE>
+                            Cloud tier preference (default: ALL = COMMUNITY first, SECURE fallback)
+  --max-price <usd>         Hard hourly price cap in USD/hr (default: 0.60)
+  --max-hours <hours>       Hard pod stopAt safety deadline in hours (default: 2.0)
+  --disk <gb>               Ephemeral container disk in GB (default: 50)
+  --image <dockerImage>     Override Docker image (default: ${DEFAULT_IMAGE_CU124})
+  --rclone-remote <name>    Override auto-detected rclone Google Drive remote
+  --skip-pack               Skip re-running pack-colab.mjs (use existing project.zip)
+  --skip-upload             Skip uploading project.zip to Google Drive via rclone
+  --no-download             Leave rendered MP4s on Google Drive without downloading locally
+  --keep-remote             Keep project.zip & renders on Google Drive after download (default: auto-purge + empty trash)
+  --allow-cpu-fallback      Allow falling back to slow CPU HyperFrames if CUDA is broken (default: OFF)
+  --dry-run                 Validate setup, rclone, and GPU plan without creating a pod
+  --help, -h                Show this help message
+`);
+}
+
+function parseArgs(argv) {
+  const opts = {
+    mode: "render",
+    initKey: "",
+    projectDir: "",
+    projectName: "",
+    only: "all",
+    overwriteRemote: false,
+    fps: 0,
+    gpu: "auto",
+    cloud: "ALL",
+    maxPrice: 0.6,
+    maxHours: 2.0,
+    disk: 50,
+    image: "",
+    rcloneRemote: "",
+    skipPack: false,
+    skipUpload: false,
+    downloadRenders: true,
+    cleanupRemote: true,
+    allowCpuFallback: false,
+    dryRun: false,
+    help: false
+  };
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--help" || a === "-h") {
+      opts.help = true;
+    } else if ((a === "--init" || a === "--set-key") && argv[i + 1]) {
+      opts.mode = "init";
+      opts.initKey = argv[++i].trim();
+    } else if (a === "--init" || a === "--set-key") {
+      throw new Error(`${a} requires your RunPod API key: node scripts/runpod-runner.mjs --init <RUNPOD_API_KEY>`);
+    } else if (a === "--gpus") {
+      opts.mode = "gpus";
+    } else if (a === "--cleanup") {
+      opts.mode = "cleanup";
+    } else if (a === "--blacklist") {
+      opts.mode = "blacklist";
+    } else if (a === "--clear-blacklist") {
+      opts.mode = "clear-blacklist";
+    } else if (a === "--project" && argv[i + 1]) {
+      const raw = argv[++i];
+      let pDir = path.resolve(raw);
+      if (!fs.existsSync(pDir)) {
+        const cand = path.resolve(WORKSPACE_ROOT, "stories", raw);
+        if (fs.existsSync(cand)) pDir = cand;
+      }
+      opts.projectDir = pDir;
+      opts.projectName = path.basename(pDir);
+    } else if (a === "--only" && argv[i + 1]) {
+      const o = argv[++i].trim().toLowerCase();
+      if (!["all", "long", "shorts"].includes(o)) {
+        throw new Error(`Invalid --only "${o}". Expected all, long, or shorts.`);
+      }
+      opts.only = o;
+    } else if (a === "--overwrite-remote") {
+      opts.overwriteRemote = true;
+    } else if (a === "--fps" && argv[i + 1]) {
+      opts.fps = Math.max(1, Math.min(120, Number(argv[++i]) || 0));
+    } else if (a === "--gpu" && argv[i + 1]) {
+      opts.gpu = argv[++i].trim();
+    } else if (a === "--cloud" && argv[i + 1]) {
+      const c = argv[++i].trim().toUpperCase();
+      if (!["ALL", "COMMUNITY", "SECURE"].includes(c)) {
+        throw new Error(`Invalid --cloud "${c}". Expected ALL, COMMUNITY, or SECURE.`);
+      }
+      opts.cloud = c;
+    } else if (a === "--max-price" && argv[i + 1]) {
+      opts.maxPrice = Math.max(0.05, Number(argv[++i]) || 0.6);
+    } else if (a === "--max-hours" && argv[i + 1]) {
+      opts.maxHours = Math.max(0.25, Math.min(12, Number(argv[++i]) || 2.0));
+    } else if (a === "--disk" && argv[i + 1]) {
+      opts.disk = Math.max(20, Math.min(200, Math.round(Number(argv[++i]) || 50)));
+    } else if (a === "--image" && argv[i + 1]) {
+      opts.image = argv[++i].trim();
+    } else if (a === "--rclone-remote" && argv[i + 1]) {
+      opts.rcloneRemote = argv[++i].trim();
+    } else if (a === "--skip-pack") {
+      opts.skipPack = true;
+    } else if (a === "--skip-upload") {
+      opts.skipUpload = true;
+    } else if (a === "--no-download") {
+      opts.downloadRenders = false;
+    } else if (a === "--keep-remote") {
+      opts.cleanupRemote = false;
+    } else if (a === "--allow-cpu-fallback") {
+      opts.allowCpuFallback = true;
+    } else if (a === "--dry-run") {
+      opts.dryRun = true;
+    }
+  }
+  return opts;
+}
+
+function maskKey(key) {
+  const s = String(key || "").trim();
+  if (s.length <= 8) return "****";
+  return `${s.slice(0, 4)}...${s.slice(-4)}`;
+}
+
+function loadRunpodApiKey() {
+  if (process.env.RUNPOD_API_KEY && process.env.RUNPOD_API_KEY.trim()) {
+    return process.env.RUNPOD_API_KEY.trim();
+  }
+  if (!fs.existsSync(ENV_RUNPOD_PATH)) return "";
+  const lines = fs.readFileSync(ENV_RUNPOD_PATH, "utf8").split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const m = trimmed.match(/^RUNPOD_API_KEY\s*=\s*(.+)$/);
+    if (m) {
+      return m[1].trim().replace(/^["']|["']$/g, "");
+    }
+  }
+  return "";
+}
+
+function saveRunpodApiKey(apiKey) {
+  const clean = String(apiKey || "").trim();
+  if (!clean) throw new Error("API key cannot be empty.");
+  const content = [
+    "# RunPod REST API v2 credentials (gitignored via .env.*)",
+    `RUNPOD_API_KEY=${clean}`,
+    ""
+  ].join("\n");
+  fs.writeFileSync(ENV_RUNPOD_PATH, content, { encoding: "utf8", mode: 0o600 });
+}
+
+function findRcloneBinary() {
+  const direct =
+    process.platform === "win32"
+      ? spawnSync("where rclone", {
+          shell: true,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+          timeout: 4000
+        })
+      : spawnSync("which", ["rclone"], {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+          timeout: 4000
+        });
+  if (direct.status === 0 && (direct.stdout || "").trim()) {
+    const first = (direct.stdout || "").trim().split(/\r?\n/)[0].trim();
+    if (first && fs.existsSync(first)) return first;
+  }
+  if (process.platform === "win32") {
+    const wingetBase = path.join(process.env.LOCALAPPDATA || "", "Microsoft", "WinGet", "Packages");
+    if (fs.existsSync(wingetBase)) {
+      for (const d of fs.readdirSync(wingetBase)) {
+        if (!/^Rclone\.Rclone/i.test(d)) continue;
+        const pkgDir = path.join(wingetBase, d);
+        for (const sub of fs.readdirSync(pkgDir)) {
+          const cand = path.join(pkgDir, sub, "rclone.exe");
+          if (fs.existsSync(cand)) return cand;
+        }
+      }
+    }
+  }
+  return "";
+}
+
+function runRclone(rcloneBin, args, label, timeoutMs = 30 * 60_000) {
+  const res = spawnSync(rcloneBin, args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+    timeout: timeoutMs,
+    maxBuffer: 64 * 1024 * 1024
+  });
+  if (res.status !== 0) {
+    const errTxt = (res.stderr || res.stdout || res.error?.message || "").trim();
+    throw new Error(`rclone ${label} failed (exit ${res.status ?? "err"}):\n${errTxt}`);
+  }
+  return (res.stdout || "").trim();
+}
+
+function detectRcloneDriveRemote(rcloneBin, preferredName = "") {
+  if (!rcloneBin) return "";
+  try {
+    // Parse config strictly in memory — NEVER print or log token/client_secret!
+    const raw = runRclone(rcloneBin, ["config", "dump"], "config dump", 10_000);
+    const cfg = JSON.parse(raw || "{}");
+    if (preferredName && cfg[preferredName]?.type === "drive" && cfg[preferredName]?.token) {
+      return preferredName;
+    }
+    for (const [name, sec] of Object.entries(cfg)) {
+      if (sec && sec.type === "drive" && sec.token) {
+        return name;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return "";
+}
+
+function extractRcloneSectionBase64(rcloneBin, remoteName) {
+  const out = runRclone(rcloneBin, ["config", "file"], "config file", 10_000);
+  const lines = out
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const cfgPath = lines[lines.length - 1];
+  if (!cfgPath || !fs.existsSync(cfgPath)) {
+    throw new Error(`Could not locate rclone.conf file from "rclone config file" output.`);
+  }
+  const fullText = fs.readFileSync(cfgPath, "utf8");
+  const targetHeader = `[${remoteName}]`;
+  const allLines = fullText.split(/\r?\n/);
+  const captured = [];
+  let inSection = false;
+  for (const l of allLines) {
+    const trimmed = l.trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      if (inSection) break;
+      if (trimmed === targetHeader) {
+        inSection = true;
+        captured.push(trimmed);
+      }
+      continue;
+    }
+    if (inSection) captured.push(l);
+  }
+  const sectionText = captured.join("\n").trim() + "\n";
+  if (!inSection || sectionText.length < 20) {
+    throw new Error(`Remote section [${remoteName}] not found in rclone.conf.`);
+  }
+  return Buffer.from(sectionText, "utf8").toString("base64");
+}
+
+function isTransientNetworkError(err) {
+  const msg = String(err?.message || "");
+  const code = String(err?.cause?.code || err?.code || "");
+  return /ECONNRESET|ETIMEDOUT|ECONNREFUSED|UND_ERR_|fetch failed|socket hang up/i.test(`${msg} ${code}`);
+}
+
+async function runpodFetch(apiKey, apiPath, options = {}) {
+  const url = `${RUNPOD_API_BASE}${apiPath}`;
+  const method = String(options.method || "GET").toUpperCase();
+  const isIdempotent = method === "GET" || method === "DELETE";
+  const maxAttempts = isIdempotent ? 4 : 2;
+  const delays = [1500, 3000, 6000];
+  const headers = {
+    Authorization: `Bearer ${apiKey}`,
+    ...(options.body ? { "Content-Type": "application/json" } : {}),
+    ...(options.headers || {})
+  };
+
+  let lastErr = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await fetch(url, {
+        ...options,
+        headers
+      });
+      if (res.status === 204) return { ok: true, status: 204, data: null };
+      const text = await res.text();
+      let data = null;
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        data = text;
+      }
+      if (!res.ok) {
+        const detail =
+          (data && typeof data === "object" && (data.detail || data.title || data.message || JSON.stringify(data))) ||
+          String(data || res.statusText);
+        const err = new Error(`RunPod API ${method} ${apiPath} -> HTTP ${res.status}: ${detail}`);
+        err.status = res.status;
+        err.data = data;
+        if (isIdempotent && [429, 502, 503, 504].includes(res.status) && attempt < maxAttempts) {
+          await sleep(delays[attempt - 1] || 3000);
+          continue;
+        }
+        throw err;
+      }
+      return { ok: true, status: res.status, data };
+    } catch (err) {
+      lastErr = err;
+      if (isTransientNetworkError(err) && attempt < maxAttempts) {
+        await sleep(delays[attempt - 1] || 1500);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
+function isAvailableStatus(avail) {
+  if (!avail) return false;
+  const s = String(avail).toUpperCase();
+  return s !== "NONE" && s !== "UNAVAILABLE" && s !== "OUT_OF_STOCK";
+}
+
+async function fetchGpuCatalog(apiKey) {
+  const { data } = await runpodFetch(apiKey, "/catalog/gpus?include=AVAILABILITY&product=POD");
+  return Array.isArray(data) ? data : data?.gpus || [];
+}
+
+function printGpuTable(gpus) {
+  const byId = new Map(gpus.map((g) => [g.id, g]));
+  console.log("\n=== RunPod Live GPU Catalog (POD) ===");
+  console.log(
+    "GPU Model".padEnd(34) +
+      "VRAM".padEnd(7) +
+      "Community $/hr".padEnd(16) +
+      "Secure $/hr".padEnd(14) +
+      "Avail".padEnd(10) +
+      "Est. 50m (60fps / 30fps)"
+  );
+  console.log("-".repeat(106));
+
+  const speedFactor = {
+    "NVIDIA GeForce RTX 4090": 0.25, // ~15 min @ 60fps
+    "NVIDIA GeForce RTX 5090": 0.20, // ~12 min @ 60fps
+    "NVIDIA GeForce RTX 3090": 0.38, // ~23 min @ 60fps
+    "NVIDIA RTX 4000 Ada Generation": 0.38, // Ada Lovelace 8th-gen NVENC
+    "NVIDIA RTX A4500": 0.45,
+    "NVIDIA RTX A4000": 0.50,
+    "NVIDIA L4": 0.58, // ~35 min @ 60fps
+    "NVIDIA L40S": 0.28
+  };
+
+  for (const id of SHOWCASE_GPU_IDS) {
+    const g = byId.get(id);
+    if (!g) continue;
+    const comm = typeof g.price?.community === "number" ? g.price.community : null;
+    const sec = typeof g.price?.secure === "number" ? g.price.secure : null;
+    const bestPrice = comm ?? sec;
+    const hrs60 = speedFactor[id] ?? 0.4;
+    const thb60 = bestPrice ? Math.max(1, Math.round(bestPrice * hrs60 * THB_PER_USD)) : null;
+    const thb30 = bestPrice ? Math.max(1, Math.round(bestPrice * (hrs60 * 0.5) * THB_PER_USD)) : null;
+    console.log(
+      String(g.id).padEnd(34) +
+        `${g.memory || "?"}GB`.padEnd(7) +
+        (comm != null ? `$${comm.toFixed(2)}`.padEnd(16) : "-".padEnd(16)) +
+        (sec != null ? `$${sec.toFixed(2)}`.padEnd(14) : "-".padEnd(14)) +
+        String(g.availability || "?").padEnd(10) +
+        (thb60 != null ? `~${thb60} THB / ~${thb30} THB` : "-")
+    );
+  }
+  console.log("");
+}
+
+function loadBadHosts() {
+  const empty = { version: 1, entries: [] };
+  if (!fs.existsSync(BAD_HOSTS_PATH)) return empty;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(BAD_HOSTS_PATH, "utf8"));
+    const now = Date.now();
+    const rawEntries = Array.isArray(parsed?.entries) ? parsed.entries : [];
+    const active = rawEntries.filter((e) => {
+      const exp = Date.parse(e?.expiresAt || "");
+      const comboExp = Date.parse(e?.comboExpiresAt || "");
+      return (Number.isFinite(exp) && exp > now) || (Number.isFinite(comboExp) && comboExp > now);
+    });
+    return { version: 1, entries: active };
+  } catch {
+    return empty;
+  }
+}
+
+function saveBadHosts(data) {
+  const payload = {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    entries: Array.isArray(data?.entries) ? data.entries : []
+  };
+  fs.writeFileSync(BAD_HOSTS_PATH, JSON.stringify(payload, null, 2) + "\n", "utf8");
+}
+
+function recordBadHost(info) {
+  const now = Date.now();
+  const data = loadBadHosts();
+  const entry = {
+    podId: String(info.podId || ""),
+    gpuId: String(info.gpuId || ""),
+    cloud: String(info.cloud || ""),
+    dataCenterId: String(info.dataCenterId || ""),
+    gpuUuid: String(info.gpuUuid || ""),
+    driver: String(info.driver || ""),
+    hostname: String(info.hostname || ""),
+    reason: String(info.reason || "CUDA compute check failed"),
+    recordedAt: new Date(now).toISOString(),
+    expiresAt: new Date(now + HOST_BLACKLIST_TTL_MS).toISOString(),
+    comboExpiresAt: new Date(now + COMBO_COOLDOWN_TTL_MS).toISOString()
+  };
+
+  const idx = data.entries.findIndex(
+    (e) =>
+      (entry.gpuUuid && entry.gpuUuid !== "unknown" && e.gpuUuid === entry.gpuUuid) ||
+      (entry.podId && e.podId === entry.podId)
+  );
+  if (idx >= 0) {
+    data.entries[idx] = entry;
+  } else {
+    data.entries.push(entry);
+  }
+  saveBadHosts(data);
+  console.warn(
+    `[runpod-runner] [BLACKLIST] Recorded bad CUDA host: pod=${entry.podId || "?"} gpu="${entry.gpuId}" [${entry.cloud}] driver=${entry.driver || "?"} uuid=${entry.gpuUuid || "?"} (host 7d / combo 24h)`
+  );
+  return entry;
+}
+
+function isBlacklistedHostMeta(meta, blacklist) {
+  if (!meta || !blacklist?.entries?.length) return null;
+  const now = Date.now();
+  const uuid = String(meta.uuid || "").trim();
+  const driver = String(meta.driver || "").trim();
+  const hostname = String(meta.host || "").trim();
+
+  for (const e of blacklist.entries) {
+    const exp = Date.parse(e?.expiresAt || "");
+    if (!Number.isFinite(exp) || exp <= now) continue;
+    if (uuid && uuid !== "unknown" && e.gpuUuid && e.gpuUuid === uuid) {
+      return { match: `gpuUuid=${uuid}`, entry: e };
+    }
+    if (driver && driver !== "unknown" && e.driver && e.driver === driver) {
+      return { match: `driver=${driver}`, entry: e };
+    }
+    if (hostname && hostname !== "unknown" && e.hostname && e.hostname === hostname) {
+      return { match: `hostname=${hostname}`, entry: e };
+    }
+  }
+  return null;
+}
+
+function isComboCooledOff(gpuId, cloud, blacklist) {
+  if (!blacklist?.entries?.length) return false;
+  const now = Date.now();
+  return blacklist.entries.some((e) => {
+    const comboExp = Date.parse(e?.comboExpiresAt || "");
+    return Number.isFinite(comboExp) && comboExp > now && e.gpuId === gpuId && e.cloud === cloud;
+  });
+}
+
+function buildGpuCandidates(gpus, opts, blacklist = null) {
+  const byId = new Map(gpus.map((g) => [g.id, g]));
+  const isCustomGpu = Boolean(opts.gpu && opts.gpu.toLowerCase() !== "auto");
+
+  const cloudOrder =
+    opts.cloud === "COMMUNITY"
+      ? ["COMMUNITY"]
+      : opts.cloud === "SECURE"
+      ? ["SECURE"]
+      : ["COMMUNITY", "SECURE"];
+
+  const fresh = [];
+  const cooled = [];
+  for (const cloud of cloudOrder) {
+    const targetIds = isCustomGpu
+      ? [opts.gpu]
+      : cloud === "COMMUNITY"
+      ? COMMUNITY_GPU_PRIORITY
+      : SECURE_GPU_PRIORITY;
+
+    for (const gpuId of targetIds) {
+      const g = byId.get(gpuId);
+      if (!g) continue;
+      if (cloud === "COMMUNITY" && !g.community) continue;
+      if (cloud === "SECURE" && !g.secure) continue;
+      const hourlyUsd = cloud === "COMMUNITY" ? g.price?.community : g.price?.secure;
+      if (typeof hourlyUsd !== "number" || hourlyUsd <= 0) continue;
+      if (hourlyUsd > opts.maxPrice) continue;
+      if (!isAvailableStatus(g.availability)) continue;
+      const cooledOff = isComboCooledOff(g.id, cloud, blacklist);
+      const item = {
+        gpuId: g.id,
+        cloud,
+        hourlyUsd,
+        availability: g.availability || "AVAILABLE",
+        memoryGb: g.memory || 0,
+        cooledOff
+      };
+      if (cooledOff) cooled.push(item);
+      else fresh.push(item);
+    }
+  }
+  return [...fresh, ...cooled];
+}
+
+function resolveContainerImageAndCuda(gpuId, customImage) {
+  const isBlackwell = /5090|5080|B200|B100|Blackwell/i.test(gpuId || "");
+  if (customImage) {
+    return { image: customImage, minCudaVersion: isBlackwell ? "12.8" : "12.4" };
+  }
+  if (isBlackwell) {
+    return { image: DEFAULT_IMAGE_CU128, minCudaVersion: "12.8" };
+  }
+  return { image: DEFAULT_IMAGE_CU124, minCudaVersion: "12.4" };
+}
+
+function buildBootstrapCommand(requireCuda = true) {
+  const cudaGuardLines = requireCuda
+    ? [
+        "echo '[RUNPOD-BOOT] Running 2-second fail-fast CUDA compute health check...'",
+        "python3 - <<'PY'",
+        "import sys, torch",
+        "ok = False",
+        "err = ''",
+        "try:",
+        "    if torch.cuda.is_available():",
+        "        x = torch.zeros((16, 16), device='cuda')",
+        "        ok = (float((x + 1).sum().item()) == 256.0)",
+        "        if not ok:",
+        "            err = 'unexpected tensor sum on CUDA'",
+        "    else:",
+        "        err = 'torch.cuda.is_available() == False'",
+        "except Exception as e:",
+        "    err = repr(e)",
+        "if not ok:",
+        "    print(f'[RUNPOD-BAD-CUDA-HOST] CUDA compute check failed: {err}', flush=True)",
+        "    sys.exit(42)",
+        "print(f'[RUNPOD-CUDA-OK] {torch.cuda.get_device_name(0)} (torch {torch.__version__}, cuda {torch.version.cuda})', flush=True)",
+        "PY"
+      ]
+    : ["echo '[RUNPOD-BOOT] CUDA fail-fast guard disabled (--allow-cpu-fallback)'"];
+
+  return [
+    "set -euo pipefail",
+    "echo '[RUNPOD-BOOT] Container started on '$(hostname)",
+    "HOST_GPU_LINE=$(nvidia-smi --query-gpu=uuid,driver_version,name,memory.total --format=csv,noheader 2>/dev/null | head -n 1 || true)",
+    "if [ -n \"$HOST_GPU_LINE\" ]; then",
+    "  IFS=',' read -r GPU_UUID GPU_DRV GPU_NAME GPU_VRAM <<< \"$HOST_GPU_LINE\"",
+    "  GPU_UUID=$(echo \"$GPU_UUID\" | xargs)",
+    "  GPU_DRV=$(echo \"$GPU_DRV\" | xargs)",
+    "  GPU_NAME=$(echo \"$GPU_NAME\" | xargs)",
+    "  GPU_VRAM=$(echo \"$GPU_VRAM\" | xargs)",
+    "  echo \"[RUNPOD-HOST-META] uuid=${GPU_UUID} driver=${GPU_DRV} host=$(hostname) name=${GPU_NAME} vram=${GPU_VRAM}\"",
+    "else",
+    "  echo \"[RUNPOD-HOST-META] uuid=unknown driver=unknown host=$(hostname) name=unknown vram=unknown\"",
+    "fi",
+    ...cudaGuardLines,
+    "export DEBIAN_FRONTEND=noninteractive",
+    "if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v unzip >/dev/null 2>&1 || ! command -v fc-cache >/dev/null 2>&1; then",
+    "  echo '[RUNPOD-BOOT] Installing ffmpeg, unzip, fontconfig & Thai fonts...'",
+    "  apt-get update -qq && apt-get install -y -qq ffmpeg unzip fontconfig fonts-thai-tlwg curl",
+    "fi",
+    "if ! command -v rclone >/dev/null 2>&1; then",
+    "  echo '[RUNPOD-BOOT] Installing rclone...'",
+    "  curl -fsSL https://rclone.org/install.sh | bash",
+    "fi",
+    "if ! command -v google-chrome >/dev/null 2>&1 && ! command -v google-chrome-stable >/dev/null 2>&1; then",
+    "  echo '[RUNPOD-BOOT] Installing google-chrome-stable for Thai title cards...'",
+    "  apt-get update -qq && apt-get install -y -qq wget gnupg libgbm1 libnss3 libatk-bridge2.0-0 libxkbcommon0 libdrm2 libxdamage1 libxfixes3 libxrandr2 libpango-1.0-0 libcairo2",
+    "  apt-get install -y -qq libasound2t64 || apt-get install -y -qq libasound2 || true",
+    "  wget -q -O /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb",
+    "  apt-get install -y -qq /tmp/chrome.deb && rm -f /tmp/chrome.deb",
+    "fi",
+    "python3 -c 'from transformers import AutoImageProcessor, AutoModelForDepthEstimation; import accelerate, PIL' 2>/dev/null || {",
+    "  echo '[RUNPOD-BOOT] Installing transformers>=4.44,<4.50, accelerate, huggingface_hub & pillow...'",
+    "  pip install -q --no-cache-dir 'transformers>=4.44,<4.50' accelerate huggingface_hub pillow",
+    "}",
+    "mkdir -p /root/.config/rclone /workspace/work /workspace/renders_backup",
+    "printf '%s' \"$RCLONE_CONF_B64\" | base64 -d > /root/.config/rclone/rclone.conf",
+    "chmod 600 /root/.config/rclone/rclone.conf",
+    "echo \"[RUNPOD-BOOT] Pulling ${RCLONE_REMOTE}:hf-render/${PROJECT_NAME}/project.zip...\"",
+    "rclone copyto \"${RCLONE_REMOTE}:hf-render/${PROJECT_NAME}/project.zip\" /workspace/project.zip",
+    "rm -rf /workspace/work && mkdir -p /workspace/work",
+    "unzip -q -o /workspace/project.zip -d /workspace/work",
+    "echo '[RUNPOD-BOOT] Launching /workspace/work/render_worker.py...'",
+    "python3 -u /workspace/work/render_worker.py"
+  ].join("\n");
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function terminatePodSafe(apiKey, podId, reason = "cleanup") {
+  if (!podId) return;
+  try {
+    await runpodFetch(apiKey, `/pods/${encodeURIComponent(podId)}`, { method: "DELETE" });
+    console.log(`[runpod-runner] [OK] Pod ${podId} terminated (${reason}).`);
+  } catch (err) {
+    if (err.status === 404) {
+      console.log(`[runpod-runner] Pod ${podId} already terminated by terminateOnExit.`);
+      return;
+    }
+    console.error(`[runpod-runner] [WARN] Failed to delete pod ${podId}: ${err.message}`);
+  }
+}
+
+function parseHostMetaLine(line) {
+  const m = line.match(/\[RUNPOD-HOST-META\]\s+uuid=(\S+)\s+driver=(\S+)\s+host=(\S+)/);
+  if (!m) return null;
+  return {
+    uuid: m[1] || "",
+    driver: m[2] || "",
+    host: m[3] || ""
+  };
+}
+
+async function streamPodLogsUntilDone(apiKey, podId, timeoutMs, guardOpts = {}) {
+  const requireCuda = guardOpts.requireCuda !== false;
+  const blacklist = guardOpts.blacklist || null;
+  const startedAt = Date.now();
+  let lastEventId = "";
+  let doneMarkerSeen = false;
+  let badHostReason = "";
+  let hostMeta = {};
+  let lastStatus = "PROVISIONING";
+  let bootSeen = false;
+  let containerNotFoundCount = 0;
+  let runningAt = 0;
+  const BOOT_TIMEOUT_MS = 5 * 60_000;
+
+  // 1. Wait until pod leaves PROVISIONING/STARTING (or fails early)
+  while (Date.now() - startedAt < timeoutMs) {
+    const { data: pod } = await runpodFetch(apiKey, `/pods/${encodeURIComponent(podId)}`);
+    const st = String(pod?.status || "UNKNOWN").toUpperCase();
+    if (st !== lastStatus) {
+      console.log(`[runpod-runner] Pod ${podId} status: ${st}`);
+      lastStatus = st;
+    }
+    if (st === "RUNNING") {
+      runningAt = Date.now();
+      break;
+    }
+    if (["EXITED", "TERMINATED", "ERROR"].includes(st)) {
+      return { finalStatus: st, doneMarkerSeen: false, badHostReason: "", hostMeta };
+    }
+    if (Date.now() - startedAt >= BOOT_TIMEOUT_MS) {
+      badHostReason = `Pod stuck in ${st} for >5m (provisioning timeout)`;
+      console.error(`[runpod-runner] [GUARD] ${badHostReason} -> aborting pod and failing over!`);
+      return { finalStatus: st, doneMarkerSeen: false, badHostReason, hostMeta };
+    }
+    await sleep(4000);
+  }
+
+  // 2. Stream SSE logs while polling pod status in parallel
+  let stopPolling = false;
+  let polledTerminalStatus = "";
+  const statusPoller = (async () => {
+    while (!stopPolling && Date.now() - startedAt < timeoutMs) {
+      await sleep(15_000);
+      if (stopPolling) break;
+      try {
+        const { data: pod } = await runpodFetch(apiKey, `/pods/${encodeURIComponent(podId)}`);
+        const st = String(pod?.status || "").toUpperCase();
+        if (st && st !== lastStatus) {
+          console.log(`[runpod-runner] Pod ${podId} status: ${st}`);
+          lastStatus = st;
+        }
+        if (["EXITED", "TERMINATED", "ERROR"].includes(st)) {
+          polledTerminalStatus = st;
+          break;
+        }
+      } catch (err) {
+        if (err.status === 404) {
+          polledTerminalStatus = "TERMINATED";
+          break;
+        }
+      }
+    }
+  })();
+
+  try {
+    while (Date.now() - startedAt < timeoutMs && !polledTerminalStatus && !badHostReason) {
+      const ac = new AbortController();
+      const abortCheck = setInterval(() => {
+        if (!bootSeen && runningAt > 0 && Date.now() - runningAt >= BOOT_TIMEOUT_MS) {
+          badHostReason = "Container failed to start within 5m after RUNNING (stuck host)";
+          console.error(`[runpod-runner] [GUARD] ${badHostReason} -> aborting pod and failing over!`);
+          ac.abort();
+          return;
+        }
+        if (polledTerminalStatus || badHostReason || Date.now() - startedAt >= timeoutMs) ac.abort();
+      }, 2000);
+
+      try {
+        const qs = new URLSearchParams({ source: "container" });
+        const headers = {
+          Authorization: `Bearer ${apiKey}`,
+          Accept: "text/event-stream"
+        };
+        if (lastEventId) headers["Last-Event-ID"] = lastEventId;
+
+        const res = await fetch(`${RUNPOD_API_BASE}/pods/${encodeURIComponent(podId)}/logs?${qs.toString()}`, {
+          headers,
+          signal: ac.signal
+        });
+
+        if (res.status === 404) {
+          polledTerminalStatus = "TERMINATED";
+          break;
+        }
+        if (!res.ok || !res.body) {
+          await sleep(4000);
+          continue;
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let buf = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const lines = buf.split(/\r?\n/);
+          buf = lines.pop() || "";
+
+          for (const rawLine of lines) {
+            if (rawLine.startsWith("id:")) {
+              lastEventId = rawLine.slice(3).trim();
+            } else if (rawLine.startsWith("data:")) {
+              const payload = rawLine.slice(5).trim();
+              if (!payload) continue;
+              let textLine = payload;
+              try {
+                const obj = JSON.parse(payload);
+                if (typeof obj.line === "string") textLine = obj.line;
+              } catch {
+                // raw text
+              }
+              console.log(`  [pod] ${textLine}`);
+
+              if (
+                textLine.includes("[RUNPOD-BOOT]") ||
+                textLine.includes("[RUNPOD-HOST-META]") ||
+                textLine.includes("[RUNPOD-CUDA-OK]")
+              ) {
+                bootSeen = true;
+              }
+
+              if (!bootSeen && /container not found after polling/i.test(textLine)) {
+                containerNotFoundCount++;
+                if (containerNotFoundCount >= 3) {
+                  badHostReason = "Stuck host: container not found after polling (3x)";
+                  console.error(`[runpod-runner] [GUARD] ${badHostReason} -> aborting pod immediately and failing over!`);
+                  ac.abort();
+                  break;
+                }
+              }
+
+              if (textLine.includes("[RUNPOD-HOST-META]")) {
+                const parsedMeta = parseHostMetaLine(textLine);
+                if (parsedMeta) {
+                  hostMeta = parsedMeta;
+                  const hit = isBlacklistedHostMeta(hostMeta, blacklist);
+                  if (hit && requireCuda) {
+                    badHostReason = `Matched blacklisted host (${hit.match}, prev: ${hit.entry.reason})`;
+                    console.error(`[runpod-runner] [GUARD] Aborting immediately: ${badHostReason}`);
+                    ac.abort();
+                    break;
+                  }
+                }
+              }
+
+              if (requireCuda) {
+                if (
+                  textLine.includes("[RUNPOD-BAD-CUDA-HOST]") ||
+                  /CUDA unknown error/i.test(textLine) ||
+                  /Setting the available devices to be zero/i.test(textLine) ||
+                  textLine.includes("Installing Node.js 22 + Chrome + HyperFrames CLI on demand")
+                ) {
+                  badHostReason = textLine.trim().slice(0, 220);
+                  console.error(`[runpod-runner] [GUARD] Broken CUDA / CPU fallback detected -> aborting pod immediately!`);
+                  ac.abort();
+                  break;
+                }
+              }
+
+              if (textLine.includes("[RUNPOD-DONE] ALL_RENDERS_BACKED_UP")) {
+                doneMarkerSeen = true;
+              }
+            }
+          }
+          if (doneMarkerSeen || badHostReason) break;
+        }
+      } catch (err) {
+        if (ac.signal.aborted) break;
+        // Transient SSE disconnect — reconnect with Last-Event-ID
+        await sleep(3000);
+      } finally {
+        clearInterval(abortCheck);
+      }
+
+      if (doneMarkerSeen || badHostReason) break;
+    }
+  } finally {
+    stopPolling = true;
+    await statusPoller.catch(() => {});
+  }
+
+  return {
+    finalStatus: polledTerminalStatus || lastStatus,
+    doneMarkerSeen,
+    badHostReason,
+    hostMeta
+  };
+}
+
+function probeMp4Local(mp4Path) {
+  const res = spawnSync(
+    "ffprobe",
+    [
+      "-v",
+      "error",
+      "-select_streams",
+      "v:0",
+      "-show_entries",
+      "stream=width,height,r_frame_rate",
+      "-show_entries",
+      "format=duration,size",
+      "-of",
+      "json",
+      mp4Path
+    ],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true, timeout: 15_000 }
+  );
+  if (res.status !== 0) return "";
+  try {
+    const j = JSON.parse(res.stdout || "{}");
+    const st = j.streams?.[0] || {};
+    const fmt = j.format || {};
+    const mb = (Number(fmt.size || 0) / (1024 * 1024)).toFixed(2);
+    const dur = Number(fmt.duration || 0).toFixed(2);
+    return `${st.width}x${st.height} @ ${st.r_frame_rate}fps | dur=${dur}s | ${mb} MB`;
+  } catch {
+    return "";
+  }
+}
+
+function deleteRemoteRendersForOverwrite(rcloneBin, remote, projectName, onlyMode) {
+  const remoteRenders = `${remote}:hf-render/${projectName}/renders`;
+  let items = [];
+  try {
+    const raw = runRclone(rcloneBin, ["lsjson", remoteRenders], `lsjson ${remoteRenders}`, 60_000);
+    items = JSON.parse(raw || "[]");
+  } catch {
+    return;
+  }
+  const shouldDelete = (name) => {
+    if (onlyMode === "shorts") return /^short\d+_9x16\.mp4$/i.test(name);
+    if (onlyMode === "long") return /^(part\d+_16x9|full_story_16x9)\.mp4$/i.test(name);
+    return /^(part\d+_16x9|full_story_16x9|short\d+_9x16)\.mp4$/i.test(name);
+  };
+  for (const it of items) {
+    if (it.IsDir || !shouldDelete(it.Name)) continue;
+    console.log(`[runpod-runner] Removing old remote render ${it.Name} (--overwrite-remote)...`);
+    try {
+      runRclone(rcloneBin, ["deletefile", `${remoteRenders}/${it.Name}`], `deletefile ${it.Name}`, 60_000);
+    } catch {
+      // ignore if already gone
+    }
+  }
+}
+
+function detectMidVideoBlackScenes(mp4Path, minDurSec = 1.2) {
+  let totalDur = 0;
+  const pr = spawnSync(
+    "ffprobe",
+    ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", mp4Path],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true, timeout: 15_000 }
+  );
+  if (pr.status === 0) totalDur = Number((pr.stdout || "").trim()) || 0;
+
+  const res = spawnSync(
+    "ffmpeg",
+    ["-i", mp4Path, "-vf", `blackdetect=d=${minDurSec}:pix_th=0.10`, "-an", "-f", "null", "-"],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true, timeout: 120_000, maxBuffer: 16 * 1024 * 1024 }
+  );
+  const log = `${res.stderr || ""}\n${res.stdout || ""}`;
+  const bad = [];
+  const re = /black_start:([\d.]+)\s+black_end:([\d.]+)\s+black_duration:([\d.]+)/g;
+  let m;
+  while ((m = re.exec(log)) !== null) {
+    const start = Number(m[1]);
+    const end = Number(m[2]);
+    const duration = Number(m[3]);
+    if (start < 0.8 && end < 1.5) continue; // opening fade-in
+    if (totalDur > 0 && start > totalDur - 2.0) continue; // closing fade-out
+    bad.push({ start, end, duration });
+  }
+  return bad;
+}
+
+function downloadRenderedOutputs(rcloneBin, remote, projectName, outDir, onlyMode = "all") {
+  fs.mkdirSync(outDir, { recursive: true });
+  const remoteRenders = `${remote}:hf-render/${projectName}/renders`;
+  const rawList = runRclone(rcloneBin, ["lsjson", remoteRenders], `lsjson ${remoteRenders}`, 60_000);
+  const items = JSON.parse(rawList || "[]");
+  const targets = items.filter((it) => {
+    if (it.IsDir) return false;
+    if (onlyMode === "shorts") return /^short\d+_9x16\.mp4$/i.test(it.Name);
+    if (onlyMode === "long") return /^full_story_16x9\.mp4$/i.test(it.Name);
+    return /^full_story_16x9\.mp4$/i.test(it.Name) || /^short\d+_9x16\.mp4$/i.test(it.Name);
+  });
+  if (targets.length === 0) {
+    throw new Error(`No matching final MP4 files (only=${onlyMode}) found in ${remoteRenders}`);
+  }
+  const downloaded = [];
+  for (const it of targets) {
+    const dest = path.join(outDir, it.Name);
+    const mb = (Number(it.Size || 0) / (1024 * 1024)).toFixed(2);
+    console.log(`[runpod-runner] Downloading ${it.Name} (${mb} MB) -> ${dest}...`);
+    runRclone(rcloneBin, ["copyto", `${remoteRenders}/${it.Name}`, dest], `copyto ${it.Name}`, 30 * 60_000);
+    const info = probeMp4Local(dest);
+    console.log(`[runpod-runner] [OK] ${it.Name}${info ? ` (${info})` : ""}`);
+    if (/^short\d+_9x16\.mp4$/i.test(it.Name)) {
+      const blackScenes = detectMidVideoBlackScenes(dest, 1.2);
+      if (blackScenes.length > 0) {
+        const desc = blackScenes.map((b) => `${b.start.toFixed(1)}s-${b.end.toFixed(1)}s (${b.duration.toFixed(1)}s)`).join(", ");
+        throw new Error(`Black screen detected in ${it.Name}: ${desc}! Refusing to mark render successful.`);
+      }
+      console.log(`[runpod-runner] [BLACKDETECT PASS] ${it.Name}: 0 mid-video black scenes`);
+    }
+    downloaded.push(dest);
+  }
+  return downloaded;
+}
+
+function cleanupRemoteProject(rcloneBin, remote, projectName) {
+  const remoteProjDir = `${remote}:hf-render/${projectName}`;
+  try {
+    console.log(`[runpod-runner] Cleaning up Google Drive: ${remoteProjDir}...`);
+    runRclone(
+      rcloneBin,
+      ["purge", "--drive-use-trash=false", remoteProjDir],
+      `purge ${remoteProjDir}`,
+      5 * 60_000
+    );
+    runRclone(rcloneBin, ["cleanup", `${remote}:`], `cleanup ${remote}:`, 2 * 60_000);
+    console.log(`[runpod-runner] [OK] Google Drive space cleared (${remoteProjDir}).`);
+  } catch (err) {
+    console.warn(`[runpod-runner] [WARN] Drive cleanup failed (local MP4s are safe): ${err.message}`);
+  }
+}
+
+async function handleInit(apiKey) {
+  saveRunpodApiKey(apiKey);
+  console.log(`[runpod-runner] Saved RUNPOD_API_KEY (${maskKey(apiKey)}) -> ${ENV_RUNPOD_PATH} (gitignored)`);
+  console.log("[runpod-runner] Verifying API key against RunPod REST API v2...");
+  const gpus = await fetchGpuCatalog(apiKey);
+  console.log(`[runpod-runner] [OK] Connected! Found ${gpus.length} GPU type(s) in RunPod catalog.`);
+  printGpuTable(gpus);
+  console.log("Ready! Render any story with:");
+  console.log("  node scripts\\runpod-runner.mjs --project stories\\<slug> --fps 30");
+}
+
+async function handleGpus() {
+  const apiKey = loadRunpodApiKey();
+  if (!apiKey) {
+    throw new Error("RUNPOD_API_KEY not configured. Run: node scripts/runpod-runner.mjs --init <RUNPOD_API_KEY>");
+  }
+  const gpus = await fetchGpuCatalog(apiKey);
+  printGpuTable(gpus);
+}
+
+function handleBlacklist() {
+  const data = loadBadHosts();
+  if (data.entries.length === 0) {
+    console.log(`[runpod-runner] Bad-host blacklist is empty (${BAD_HOSTS_PATH}).`);
+    return;
+  }
+  const now = Date.now();
+  console.log(`\n=== RunPod Bad CUDA Host Blacklist (${data.entries.length} active) ===`);
+  for (const e of data.entries) {
+    const comboActive = Date.parse(e.comboExpiresAt || "") > now;
+    const hostActive = Date.parse(e.expiresAt || "") > now;
+    console.log(
+      `  - ${e.gpuId || "?"} [${e.cloud || "?"}] | pod=${e.podId || "?"} | driver=${e.driver || "?"} | uuid=${e.gpuUuid || "?"} | host=${e.hostname || "?"}`
+    );
+    console.log(
+      `    reason: ${e.reason || "?"} | hostLock=${hostActive ? e.expiresAt : "expired"} | comboCooldown=${comboActive ? e.comboExpiresAt : "expired"}`
+    );
+  }
+  console.log("");
+}
+
+function handleClearBlacklist() {
+  saveBadHosts({ version: 1, entries: [] });
+  console.log(`[runpod-runner] Cleared all entries in ${BAD_HOSTS_PATH}.`);
+}
+
+async function handleCleanup() {
+  const apiKey = loadRunpodApiKey();
+  if (!apiKey) {
+    throw new Error("RUNPOD_API_KEY not configured. Run: node scripts/runpod-runner.mjs --init <RUNPOD_API_KEY>");
+  }
+  const { data } = await runpodFetch(apiKey, "/pods");
+  const pods = Array.isArray(data) ? data : data?.pods || [];
+  const targets = pods.filter((p) => /^hf-render-/i.test(p.name || ""));
+  if (targets.length === 0) {
+    console.log("[runpod-runner] No leftover hf-render-* pods found.");
+    return;
+  }
+  console.log(`[runpod-runner] Found ${targets.length} hf-render-* pod(s). Terminating...`);
+  for (const p of targets) {
+    await terminatePodSafe(apiKey, p.id, `cleanup (${p.name}, status=${p.status})`);
+  }
+}
+
+async function handleRender(opts) {
+  if (!opts.projectDir || !fs.existsSync(opts.projectDir)) {
+    throw new Error(`Missing or invalid --project directory: ${opts.projectDir || "(not provided)"}`);
+  }
+
+  const rcloneBin = findRcloneBinary();
+  if (!rcloneBin) {
+    throw new Error("rclone not found! Install via: winget install Rclone.Rclone");
+  }
+  const remote = detectRcloneDriveRemote(rcloneBin, opts.rcloneRemote);
+  if (!remote) {
+    throw new Error("No valid Google Drive remote found in rclone config. Run: rclone config");
+  }
+
+  const zipPath = path.join(opts.projectDir, "project.zip");
+  const outDir = path.join(opts.projectDir, "renders");
+
+  if (!opts.skipPack) {
+    console.log(`[runpod-runner] Packing project.zip + render_worker.py via pack-colab.mjs...`);
+    const packArgs = [path.join(__dirname, "pack-colab.mjs"), "--project", opts.projectDir];
+    if (opts.fps > 0) packArgs.push("--fps", String(opts.fps));
+    const pr = spawnSync(process.execPath, packArgs, { stdio: "inherit", windowsHide: true });
+    if (pr.status !== 0) {
+      throw new Error(`pack-colab.mjs failed with exit code ${pr.status}`);
+    }
+  }
+  if (!opts.skipUpload && !fs.existsSync(zipPath)) {
+    throw new Error(`Missing ${zipPath}. Remove --skip-pack or run pack-colab.mjs first.`);
+  }
+  const zipMb = fs.existsSync(zipPath) ? (fs.statSync(zipPath).size / (1024 * 1024)).toFixed(2) : "0.00";
+
+  const apiKey = loadRunpodApiKey();
+  const stopAtIso = new Date(Date.now() + opts.maxHours * 3600_000).toISOString();
+
+  console.log(`\n[runpod-runner] Project      : ${opts.projectName} (${opts.projectDir})`);
+  console.log(`[runpod-runner] Bundle ZIP   : ${zipPath} (${zipMb} MB)`);
+  console.log(`[runpod-runner] rclone       : ${rcloneBin} (remote=${remote}:)`);
+  console.log(`[runpod-runner] Target GPU   : ${opts.gpu} | cloud=${opts.cloud} | maxPrice=$${opts.maxPrice.toFixed(2)}/hr | stopAt=${stopAtIso}`);
+  console.log(`[runpod-runner] Render Scope : only=${opts.only} | overwriteRemote=${opts.overwriteRemote} | fps=${opts.fps > 0 ? `${opts.fps}fps` : "default"} | disk=${opts.disk}GB`);
+
+  if (!apiKey) {
+    if (opts.dryRun) {
+      console.log("\n[DRY-RUN] rclone + project layout verified OK!");
+      console.log("[DRY-RUN] RUNPOD_API_KEY not configured yet -> run:");
+      console.log("  node scripts\\runpod-runner.mjs --init <RUNPOD_API_KEY>");
+      return;
+    }
+    throw new Error("RUNPOD_API_KEY not configured. Run: node scripts/runpod-runner.mjs --init <RUNPOD_API_KEY>");
+  }
+
+  const gpus = await fetchGpuCatalog(apiKey);
+  let blacklist = loadBadHosts();
+  const candidates = buildGpuCandidates(gpus, opts, blacklist);
+  if (candidates.length === 0) {
+    printGpuTable(gpus);
+    throw new Error(
+      `No available RunPod GPU matched gpu="${opts.gpu}", cloud="${opts.cloud}", maxPrice<=$${opts.maxPrice.toFixed(2)}/hr.`
+    );
+  }
+
+  console.log("\n[runpod-runner] Candidate GPUs (in priority order):");
+  for (const c of candidates) {
+    const { image } = resolveContainerImageAndCuda(c.gpuId, opts.image);
+    const coolTag = c.cooledOff ? " [COOLDOWN - deprioritized]" : "";
+    console.log(
+      `  - ${c.gpuId} [${c.cloud}] $${c.hourlyUsd.toFixed(2)}/hr (~${Math.round(c.hourlyUsd * THB_PER_USD)} THB/hr) | avail=${c.availability} | image=${image}${coolTag}`
+    );
+  }
+
+  if (opts.dryRun) {
+    console.log(
+      `\n[DRY-RUN] CUDA fail-fast guard: ${opts.allowCpuFallback ? "OFF (--allow-cpu-fallback)" : "ON (auto-terminate + blacklist + failover)"} | active blacklist entries: ${blacklist.entries.length}`
+    );
+    console.log("[DRY-RUN] Complete. No RunPod pod was created and $0.00 was spent.");
+    return;
+  }
+
+  // Upload project.zip to Google Drive via rclone
+  const remoteProjDir = `${remote}:hf-render/${opts.projectName}`;
+  if (!opts.skipUpload) {
+    runRclone(rcloneBin, ["mkdir", remoteProjDir], `mkdir ${remoteProjDir}`, 60_000);
+    console.log(`[runpod-runner] Syncing project.zip -> ${remoteProjDir}/project.zip (${zipMb} MB)...`);
+    runRclone(rcloneBin, ["copyto", zipPath, `${remoteProjDir}/project.zip`], "copyto project.zip", 30 * 60_000);
+    console.log(`[runpod-runner] [OK] project.zip uploaded to Google Drive.`);
+  }
+  if (opts.overwriteRemote) {
+    deleteRemoteRendersForOverwrite(rcloneBin, remote, opts.projectName, opts.only);
+  }
+
+  const requireCuda = !opts.allowCpuFallback;
+  const rcloneConfB64 = extractRcloneSectionBase64(rcloneBin, remote);
+  const bootstrapCmd = buildBootstrapCommand(requireCuda);
+  const safePodName = `hf-render-${opts.projectName.replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 40)}`;
+
+  let createdPod = null;
+  let chosenCandidate = null;
+  let streamResult = { finalStatus: "UNKNOWN", doneMarkerSeen: false, badHostReason: "", hostMeta: {} };
+  let tStart = Date.now();
+  let hourlyUsd = 0;
+  const failedComboKeys = new Set();
+
+  for (let attempt = 1; attempt <= MAX_CUDA_FAILOVER_ATTEMPTS; attempt++) {
+    createdPod = null;
+    chosenCandidate = null;
+    const attemptCandidates = buildGpuCandidates(gpus, opts, blacklist).filter(
+      (c) => !failedComboKeys.has(`${c.gpuId}|${c.cloud}`)
+    );
+    if (attemptCandidates.length === 0) {
+      throw new Error(
+        `Exhausted all RunPod GPU candidates after ${attempt - 1} bad CUDA host(s). Try --cloud SECURE or check --blacklist.`
+      );
+    }
+
+    for (const cand of attemptCandidates) {
+      const { image, minCudaVersion } = resolveContainerImageAndCuda(cand.gpuId, opts.image);
+      const env = {
+        NVIDIA_DRIVER_CAPABILITIES: "all",
+        PYTHONUNBUFFERED: "1",
+        PROJECT_NAME: opts.projectName,
+        RCLONE_REMOTE: remote,
+        RCLONE_CONF_B64: rcloneConfB64,
+        RENDER_ONLY: opts.only,
+        RUNPOD_REQUIRE_CUDA: requireCuda ? "1" : "0"
+      };
+      if (opts.fps > 0) env.RENDER_FPS = String(opts.fps);
+
+      const payload = {
+        name: safePodName,
+        image,
+        cloud: cand.cloud,
+        gpu: {
+          id: cand.gpuId,
+          count: 1,
+          minCudaVersion,
+          minVcpuCountPerGpu: 4,
+          minRamPerGpu: 16
+        },
+        disk: opts.disk,
+        stopAt: stopAtIso,
+        restarts: {
+          policy: "NEVER",
+          terminateOnExit: true
+        },
+        entrypoint: ["/bin/bash", "-lc"],
+        cmd: [bootstrapCmd],
+        env
+      };
+
+      try {
+        console.log(
+          `\n[runpod-runner] [Attempt ${attempt}/${MAX_CUDA_FAILOVER_ATTEMPTS}] Creating pod "${safePodName}" on ${cand.gpuId} (${cand.cloud}, $${cand.hourlyUsd.toFixed(2)}/hr)...`
+        );
+        const { data } = await runpodFetch(apiKey, "/pods", {
+          method: "POST",
+          body: JSON.stringify(payload)
+        });
+        createdPod = data;
+        chosenCandidate = cand;
+        break;
+      } catch (err) {
+        console.warn(`[runpod-runner] [WARN] Candidate ${cand.gpuId} (${cand.cloud}) rejected: ${err.message}`);
+      }
+    }
+
+    if (!createdPod?.id) {
+      throw new Error("All RunPod GPU candidates failed to provision. Try again shortly or increase --max-price.");
+    }
+
+    const podId = createdPod.id;
+    tStart = Date.now();
+    hourlyUsd = Number(createdPod.cost || chosenCandidate.hourlyUsd || 0);
+    console.log(
+      `[runpod-runner] [OK] Pod created: ${podId} (${chosenCandidate.gpuId}, ${chosenCandidate.cloud}, $${hourlyUsd.toFixed(2)}/hr)`
+    );
+    console.log(
+      `[runpod-runner] Auto-terminate ON (restarts.terminateOnExit=true, stopAt=${stopAtIso}, CUDA guard=${requireCuda ? "ON" : "OFF"})`
+    );
+
+    let cleanedUp = false;
+    const cleanupOnce = async (reason) => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      await terminatePodSafe(apiKey, podId, reason);
+    };
+
+    const onSignal = async (sig) => {
+      console.log(`\n[runpod-runner] Caught ${sig} — terminating pod ${podId} immediately...`);
+      await cleanupOnce(sig);
+      process.exit(130);
+    };
+    process.once("SIGINT", onSignal);
+    process.once("SIGTERM", onSignal);
+
+    try {
+      streamResult = await streamPodLogsUntilDone(apiKey, podId, opts.maxHours * 3600_000 + 60_000, {
+        requireCuda,
+        blacklist
+      });
+    } finally {
+      process.removeListener("SIGINT", onSignal);
+      process.removeListener("SIGTERM", onSignal);
+      await cleanupOnce(streamResult.badHostReason ? "bad CUDA host failover" : "render finished");
+    }
+
+    if (streamResult.badHostReason && !streamResult.doneMarkerSeen) {
+      recordBadHost({
+        podId,
+        gpuId: chosenCandidate.gpuId,
+        cloud: chosenCandidate.cloud,
+        dataCenterId: createdPod.dataCenterId || "",
+        gpuUuid: streamResult.hostMeta?.uuid || "",
+        driver: streamResult.hostMeta?.driver || "",
+        hostname: streamResult.hostMeta?.host || "",
+        reason: streamResult.badHostReason
+      });
+      failedComboKeys.add(`${chosenCandidate.gpuId}|${chosenCandidate.cloud}`);
+      blacklist = loadBadHosts();
+      if (attempt < MAX_CUDA_FAILOVER_ATTEMPTS) {
+        console.warn(
+          `[runpod-runner] [FAILOVER] Pod ${podId} terminated in ${Math.round((Date.now() - tStart) / 1000)}s. Failing over to next healthy GPU candidate...`
+        );
+        continue;
+      }
+      throw new Error(
+        `RunPod CUDA guard aborted ${attempt} consecutive bad host(s). Last reason: ${streamResult.badHostReason}`
+      );
+    }
+
+    break;
+  }
+
+  const podId = createdPod.id;
+
+  const elapsedSec = Math.round((Date.now() - tStart) / 1000);
+  const estCostUsd = Number(((hourlyUsd * elapsedSec) / 3600).toFixed(4));
+  const estCostThb = Number((estCostUsd * THB_PER_USD).toFixed(2));
+
+  // Save non-secret runpod-state.json
+  const statePath = path.join(opts.projectDir, "runpod-state.json");
+  fs.writeFileSync(
+    statePath,
+    JSON.stringify(
+      {
+        podId,
+        gpuId: chosenCandidate.gpuId,
+        cloud: chosenCandidate.cloud,
+        hourlyUsd,
+        elapsedSec,
+        estCostUsd,
+        estCostThb,
+        finalStatus: streamResult.finalStatus,
+        doneMarkerSeen: streamResult.doneMarkerSeen,
+        finishedAt: new Date().toISOString()
+      },
+      null,
+      2
+    ) + "\n",
+    "utf8"
+  );
+
+  console.log(
+    `\n[runpod-runner] Pod runtime: ${(elapsedSec / 60).toFixed(1)} min | Est. cost: $${estCostUsd.toFixed(3)} (~${estCostThb.toFixed(2)} THB)`
+  );
+
+  if (streamResult.finalStatus === "ERROR" && !streamResult.doneMarkerSeen) {
+    throw new Error(`RunPod pod ${podId} ended with status=ERROR before completion marker.`);
+  }
+
+  if (opts.downloadRenders) {
+    const files = downloadRenderedOutputs(rcloneBin, remote, opts.projectName, outDir, opts.only);
+    const allVerifiedLocal =
+      files.length > 0 && files.every((f) => fs.existsSync(f) && fs.statSync(f).size > 0);
+    if (opts.cleanupRemote && allVerifiedLocal) {
+      cleanupRemoteProject(rcloneBin, remote, opts.projectName);
+    }
+    console.log(`\n[runpod-runner] ALL DONE! Downloaded ${files.length} verified MP4(s) to ${outDir}`);
+  } else {
+    console.log(`\n[runpod-runner] ALL DONE! Renders are stored at ${remote}:hf-render/${opts.projectName}/renders/`);
+  }
+}
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  if (opts.help || (opts.mode === "render" && !opts.projectDir)) {
+    printHelp();
+    process.exit(opts.help ? 0 : 1);
+  }
+  if (opts.mode === "init") {
+    await handleInit(opts.initKey);
+  } else if (opts.mode === "gpus") {
+    await handleGpus();
+  } else if (opts.mode === "cleanup") {
+    await handleCleanup();
+  } else if (opts.mode === "blacklist") {
+    handleBlacklist();
+  } else if (opts.mode === "clear-blacklist") {
+    handleClearBlacklist();
+  } else {
+    await handleRender(opts);
+  }
+}
+
+main().catch((err) => {
+  console.error(`\n[runpod-runner] FATAL: ${err.message}`);
+  process.exit(1);
+});

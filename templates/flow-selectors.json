@@ -131,26 +131,36 @@
   ],
   "tiers": {
     "standard": [
-      "[role='option']:has-text('Veo 3.1 - Fast')",
-      "[role='option']:has-text('Lite')",
-      "[role='option']:has-text('Lower Priority')",
-      "[role='menuitem']:has-text('Lite')"
+      "[role='option']:has-text('Veo 3.1 - Lite')",
+      "[role='menuitem']:has-text('Veo 3.1 - Lite')",
+      "[role='option']:has-text('Lite')"
     ],
     "hero": [
       "[role='option']:has-text('Veo 3.1 - Quality')",
       "[role='option']:has-text('Quality')",
       "[role='option']:has-text('Veo 3.1 - Fast')",
       "[role='menuitem']:has-text('Quality')"
+    ],
+    "lite_low_priority": [
+      "[role='option']:has-text('Veo 3.1 - Lite [Lower Priority]')",
+      "[role='menuitem']:has-text('Veo 3.1 - Lite [Lower Priority]')",
+      "[role='option']:has-text('Lower Priority')",
+      "[role='menuitem']:has-text('Lower Priority')"
     ]
   },
   "generateButton": [
-    "flow-generate-icon-button button[type='submit']",
+    "flow-generate-icon-button button",
     "flow-base-prompt-box button[type='submit']",
-    "button[aria-label='เริ่มสร้าง']",
-    "button[aria-label*='Generate']",
-    "button[aria-label*='Create']",
-    "button:has-text('Generate')",
-    "button[type='submit']"
+    "flow-base-prompt-box button[aria-label='เริ่มสร้าง']",
+    "flow-base-prompt-box button[aria-label*='Generate' i]",
+    "flow-base-prompt-box button[aria-label*='Create' i]",
+    "flow-base-prompt-box button[aria-label*='Send' i]",
+    "flow-base-prompt-box button[aria-label*='Submit' i]",
+    "flow-base-prompt-box button:has(mat-icon:text-is('arrow_forward'))",
+    "flow-base-prompt-box button:has(mat-icon:text-is('arrow_upward'))",
+    "flow-prompt-box button[type='submit']",
+    "flow-prompt-box button:has(mat-icon:text-is('arrow_forward'))",
+    "button[aria-label='เริ่มสร้าง']"
   ],
   "generatingIndicator": [
     "[role='progressbar']",
@@ -195,7 +205,7 @@
       "[role='alert']:has-text('failed')",
       "[role='alert']:has-text('error')",
       "[role='alert']:has-text('ผิดพลาด')",
-      "text=/couldn't generate|generation failed|something went wrong|policy violation|ไม่สามารถสร้างได้/i"
+      "text=/couldn't generate|generation failed|something went wrong|policy violation|ไม่สามารถสร้างได้|asking too fast|please slow down/i"
     ]
   }
 }

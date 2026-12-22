@@ -101,6 +101,25 @@ When the user selects **`photorealistic-cinema` (สไตล์สมจริ�
    - `scripts/flow-runner.mjs` detects `styleMode: "photorealistic-cinema"` (and live-action prompt anchors) in `cleanDirectPrompt()` so it **never** prepends `"anime film frame"` or `"cinematic illustration frame"`.
    - `scripts/qa-series.mjs --check-flow` hard-fails with `[flow:style-drift]` if any job affirmatively contains anime/illustration/painting/brushwork/CGI terms, and `[flow:style-missing-lock]` if any job omits a photorealistic/live-action photography anchor.
 
+### 2.0D Per-Shot Prompt & Chapter-Boundary Reference Law (Anti-Bulk-Template)
+
+Audio chunks (`audio/chunks/part01..partNN.m4a`) are sliced strictly every `300s` regardless of chapter or topic transitions. A single 5-minute part often starts at the tail end of Chapter A (Character A) and switches mid-part to Chapter B (Character B). To prevent character/context drift and garbled prompts:
+
+1. **Per-Shot Transcript Grounding (NEVER Bulk-Assign Per Part):**
+   - **FORBIDDEN:** Assigning a single lead character (`references[]`) or a single boilerplate `Scene context:` string across all shots of a 5-minute part via a part-level loop or dictionary.
+   - **REQUIRED:** Inspect the exact `start-end|text` lines inside `transcripts/parts_compact/partXX.txt` for **each individual shot window**. Attach `references[]` strictly matching the named character(s) physically acting in that specific shot (max 3 refs), and use `mode: "image", references: []` for pure concept, diagram, macro object, or non-character shots.
+2. **100% English Bespoke Visual Action Prompts (ZERO Thai Snippet Leakage):**
+   - **FORBIDDEN:** Pasting raw or truncated Thai narration text (e.g., `Narrative moment: ...`, partial Thai clauses) into `flow-queue.json` prompts, or repeating an identical `Scene context:` string across shots of a part. Image models do not reliably interpret cut-off Thai prose and may hallucinate garbled Thai text into the frame.
+   - **REQUIRED:** Author a concise, concrete **100% English** visual staging description per shot: (a) who is on screen (matching `references[]`), (b) exact physical action & facial expression, (c) key era-accurate prop/object, (d) camera angle & shot scale, (e) period-accurate environment, and (f) directional rim lighting.
+3. **Valid `kind` Enum Lock (`bgs`, Never `locations`):**
+   - `scripts/flow-runner.mjs` strictly validates `kind` against `VALID_KINDS = ["master_char", "char_poses", "bgs", "inserts", "cutscenes"]`.
+   - Phase 1 location masters (`locations/<storyCode>_loc_<place>.png`) MUST declare `"kind": "bgs"` (never `"locations"`).
+4. **Pre-Run Queue Hygiene Audit (Mandatory Before Handing Off to `flow-runner.mjs`):**
+   - Before delivering `flow-queue.json` to the user or running Phase 3, verify programmatically that:
+     - **0 prompts** contain Thai Unicode characters (`[\u0E00-\u0E7F]`).
+     - **0 jobs** use an invalid `kind` outside `master_char | char_poses | bgs | inserts | cutscenes`.
+     - **0 parts** repeat an identical boilerplate `Scene context:` across all shots in that part, and chapter-boundary shots (`s01`–`s03` and transition beats) match their exact transcript lines.
+
 To guarantee **100% character face and costume consistency** across a 1–4 hour story, always run generation in 3 phases with a mandatory human gate after Phase 1:
 
 1. **Phase 1 (`master_char`):**
@@ -131,7 +150,23 @@ To guarantee **100% character face and costume consistency** across a 1–4 hour
    - **MANDATORY:** `mode` MUST be `"image_to_video"` or `"ingredients_to_video"`, with non-empty `references[]` (approved master character + backdrop) or `startFrame` (still keyframe first, then video prompt specifying camera, subject motion, environment, and constraints).
    - **FORBIDDEN:** Bare `text_to_video` without image references — `flow-runner.mjs` and `qa-series.mjs --check-flow` hard-reject it to prevent character face drift.
 3. **Model Tier Routing (`tier`):**
-   - `"tier": "standard"` (**Veo 3.1 Lite / Lower Priority**, `~5 credits/clip`): Default for general action/transition cutscenes (`hybrid-i2v` / `all-i2v`).
+   - `"tier": "lite_low_priority"` (**`Veo 3.1 - Lite [Lower Priority]`**, **`0 credits/clip`** on Ultra 20x / family plan managers, 4s/6s/8s at `720p`): Flagship **0-Credit Full-Video `all-i2v-free`** tier. `flow-runner.mjs` hard-locks `Veo 3.1 - Lite [Lower Priority]` in the model picker (refusing to fall back to paid standard priority) and uses an 8-minute queue timeout (`480s`) with `vidConc=1` safe pacing.
+     - **Restrained Calm-Motion Prompt Law (NO Heavy CG):** Always animate from a locked Phase 3 `startFrame` keyframe (`mode: "image_to_video"`) using **simple, low-complexity motion only** — gentle breathing, blinking, slow head turn, subtle hand/prop movement, soft drifting dust/wind/candlelight, slow camera push-in or pan. **STRICTLY FORBIDDEN:** heavy CGI/explosions, complex fluid/cloth physics, fast multi-limb combat, or rapid whip-pans (prevents Lite morphing artifacts).
+     - Example `lite_low_priority` queue job:
+       ```json
+       {
+         "id": "p01_s01_vid",
+         "phase": 3,
+         "kind": "cutscenes",
+         "mode": "image_to_video",
+         "tier": "lite_low_priority",
+         "aspectRatio": "16:9",
+         "startFrame": "assets/raw_flow/inserts/p01_s01.jpg",
+         "prompt": "Gentle slow camera push-in. The young man blinks softly, takes a quiet breath, and turns his head slightly toward the sunlit window while dust motes drift slowly in warm golden light. Subtle calm motion only, no sudden movement, no heavy effects.",
+         "output": "assets/raw_flow/cutscenes/cs-p01-01.mp4"
+       }
+       ```
+   - `"tier": "standard"` (**Veo 3.1 - Lite** standard priority, `5 credits/clip` Ultra / `10 credits/clip` non-Ultra): Faster-queue default for selective action/transition cutscenes (`hybrid-i2v` / paid `all-i2v`).
    - `"tier": "hero"` (**Veo 3.1 Fast / Quality**, `~20 credits/clip`): Reserved for the **Micro-Hook (`0:00–0:10`)** and **2–3 peak climax shots** per film.
    - `"tier": "omni_flash"` (**Omni 1.2 Flash `720p`**, variable **`durationSec: 3..15`**): Flagship **Full-Video `omni-cinema`** mode (works for BOTH `9:16` Reels/Shorts and `16:9` long-form videos) with uncapped credit budget for maximum visual quality & uninterrupted storytelling.
      - **Exact Credit Formula (Enforced in `flow-runner.mjs --dry-run` & `qa-series.mjs --check-flow`):**
@@ -279,12 +314,13 @@ To guarantee **100% character face and costume consistency** across a 1–4 hour
 
 Apply these million-subscriber editing rules when authoring `data/partXX.json`:
 
-1. **Full-Frame Flow Anime Cinema + User-Selected Video Motion Mode (`hybrid-i2v` vs `all-i2v`):**
-   - **Recommended Production Mode:** After locking all named characters in Phase 1 (4-view Turnaround Sheets), generate **Full-Frame 16:9 Composed Anime Shots (`inserts/scXX.jpg`, 0 credits unlimited)** with locked character references + visual bibles so characters have real perspective, grounded shadows, eye contact, and natural interactions. Use **`flow-runner.mjs --direct --project-per-part --concurrency 2 --video-concurrency 1`** (Direct Mode: Agent OFF, `x1` output, Thinking `ต่ำ`, UI aspect ratio `16:9`/`9:16` configured automatically, global "Show muted videos" ON, Hard-Assert ref chip verification + reuse-by-filename per project, safe randomized `10–22s` still pacing / `18–32s` video pacing, `2–3 min` cooldown every 15 jobs, and immediate Hard Pause on unusual-activity / 2 consecutive failures!).
+1. **Full-Frame Flow Anime Cinema + User-Selected Video Motion Mode (`hybrid-i2v` vs `all-i2v-free` vs `all-i2v` vs `omni-cinema`):**
+   - **Recommended Production Mode:** After locking all named characters in Phase 1 (4-view Turnaround Sheets), generate **Full-Frame 16:9 Composed Anime Shots (`inserts/scXX.jpg`, 0 credits unlimited)** with locked character references + visual bibles so characters have real perspective, grounded shadows, eye contact, and natural interactions. Use **`flow-runner.mjs --direct --project-per-part --concurrency 2 --video-concurrency 1`** (Direct Mode: Agent OFF, `x1` output, Thinking `Medium`, UI aspect ratio `16:9`/`9:16` configured automatically, global "Show muted videos" ON, Hard-Assert ref chip verification + reuse-by-filename per project, safe randomized `10–22s` still pacing / `18–32s` video pacing, `2–3 min` cooldown every 15 jobs, and immediate Hard Pause on unusual-activity / 2 consecutive failures!).
    - **Fresh Flow Project Per Part/Short (`--new-project` / `--project-per-part`):** Always start each Part or Short in a fresh Google Flow project so the project grid stays lightweight (~30–40 tiles instead of 300+), avoiding DOM slowdown and bloated asset pickers.
    - **Mandatory Video Motion Mode Choice (Ask User at Step 0 + Quote Credits Before Phase 3 Video Jobs):**
      - **`hybrid-i2v` (Selective Image-to-Video — Default / Credit-Saver):** Opening Micro-Hook (`0:00–0:08`) ALWAYS uses Image-to-Video (`videoCutscene`), plus **2–4 selective Image-to-Video clips per 5-minute part** (`mode: "image_to_video"`, `tier: "standard"` Veo 3.1 Lite, `5 credits/clip`, `~15–25 credits/part`) on peak emotional/magic/action highlights. All remaining scenes animate at 60fps with **smooth one-way 0-Quota GPU 2.5D Depth Parallax + Optical Bokeh DOF** across 9 camera moves (`push-in`, `pull-out`, `pan-left/right`, `tilt-up/down`, `ken-burns-left/right`, `dramatic-zoom`), optional one-way `cam: "reframe"`, particles & glow. Reserve `punch_zoom` / `shake` **strictly** for rare genuine physical impacts (max 1–2 per 5-min part).
-     - **`all-i2v` (Full AI Drama — Veo 3.1 Lite on EVERY Scene):** Generate 0-credit Full-Frame 16:9 keyframes for **every scene** first (so Phase 1 character faces & art style stay 100% locked), then run `image_to_video` (Veo 3.1 Lite, `~5 credits/scene`) on **every scene** to produce a fully animated AI drama. Always quote total credit count and wait for explicit user approval before running Phase 3 video jobs.
+     - **`all-i2v-free` (Full-Video 0-Credit Cinema — `Veo 3.1 - Lite [Lower Priority]` on EVERY Scene, Ultra 20x / Plan Managers):** Generate 0-credit Full-Frame `16:9`/`9:16` keyframes for **every scene** first (locking 100% character faces & art style), then run `mode: "image_to_video"`, `tier: "lite_low_priority"` (**0 credits/clip**, 4s/6s/8s 720p) on **every scene** using **Restrained Calm-Motion prompts only** (subtle breathing, blinking, gentle head/hand movement, slow camera push-in/pan, soft ambient dust/wind — ZERO heavy CG, explosions, or fast action). Note: lower queue priority means slower turnaround during peak traffic; run at `vidConc=1`. For 15–20s beats, split into 2×8s clips or alternate with 2.5D parallax holds.
+     - **`all-i2v` (Full AI Drama — Standard Priority Veo 3.1 Lite on EVERY Scene):** Same locked-keyframe `image_to_video` workflow using standard-priority `tier: "standard"` (`5 credits/scene` Ultra / `10 cr` non-Ultra) for faster queue turnaround. Always quote total credit count and wait for explicit user approval before running Phase 3 video jobs.
      - **`omni-cinema` (Omni 1.2 Flash 720p Full-Video Cinema — Max Quality / Uncapped Credits, `9:16` Reels OR `16:9` Long-Form):** Pure video on **EVERY scene** using `"tier": "omni_flash"` + integer `"durationSec": 3..15` matched tightly to each narrated beat (zero static fills, zero forced 8s Veo cuts). Supports both `image_to_video` (StartFrame keyframe) and `ingredients_to_video` (locked Character + Location masters). `pack-colab.mjs` streams variable `3–15s` clips seamlessly with `unsharp=3:3:0.45`, Cinema Post-Processing, and 0.000s audio drift. Always quote exact credits (`3–10s = 3 cr/s`, `11–15s = 30 + 6*(s-10) cr`, `15s = 60 cr`) and obtain explicit user approval before running Phase 3!
    - **Shot Density & Flow Daily Quota Presets (User-Selected at Step 0 — NEVER Hardcode, ZERO Duplicate Scene Reuse!):**
      Google Flow enforces a dynamic rolling daily image cap per model/account (especially on 2K multi-reference Nano Banana 3). Always quote estimated total images + expected Flow days at Step 0 and let the user choose. **Never repeat/reuse the same still image across different scenes** — keep motion alive every 4–6s purely through fewer context-anchored shots + camera reframing `beats[]`:
