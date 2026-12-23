@@ -1,0 +1,334 @@
+#!/usr/bin/env node
+/**
+ * apply-bgm-library.mjs — Auto-sync Master BGM Library (10 Moods) from Google Drive
+ * and mix context-matched, equal-power crossfaded BGM under audio/chunks/*.m4a.
+ *
+ * Canonical Google Drive Folder:
+ *   https://drive.google.com/drive/folders/19I3fPNVphHTx2eKJnGjkEdMI-fRiemHD?usp=sharing
+ *
+ * Usage:
+ *   node scripts/apply-bgm-library.mjs --project stories/<slug>
+ *   node scripts/apply-bgm-library.mjs --project stories/<slug> --gain-db -11 --xfade 4
+ *   node scripts/apply-bgm-library.mjs --project stories/<slug> --sync-only
+ *   node scripts/apply-bgm-library.mjs --project stories/<slug> --only part01,part02
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const WORKSPACE_ROOT = path.resolve(__dirname, "..");
+
+const DEFAULT_DRIVE_FOLDER_ID = "19I3fPNVphHTx2eKJnGjkEdMI-fRiemHD";
+const DEFAULT_LIB_DIR = path.join(WORKSPACE_ROOT, "audio-library", "master_bgm_library_10moods");
+
+function parseArgs(argv) {
+  const opts = {
+    projectDir: "",
+    schedulePath: "",
+    libraryDir: DEFAULT_LIB_DIR,
+    driveFolderId: DEFAULT_DRIVE_FOLDER_ID,
+    rcloneRemote: "",
+    gainDb: null,
+    xfadeSec: null,
+    only: [],
+    skipSync: false,
+    syncOnly: false,
+    forceResync: false,
+    dryRun: false
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--project" && argv[i + 1]) {
+      const raw = argv[++i];
+      let pDir = path.resolve(raw);
+      if (!fs.existsSync(pDir)) {
+        const cand = path.resolve(WORKSPACE_ROOT, "stories", raw);
+        if (fs.existsSync(cand)) pDir = cand;
+      }
+      opts.projectDir = pDir;
+    } else if (a === "--schedule" && argv[i + 1]) {
+      opts.schedulePath = path.resolve(argv[++i]);
+    } else if (a === "--library" && argv[i + 1]) {
+      opts.libraryDir = path.resolve(argv[++i]);
+    } else if (a === "--drive-folder-id" && argv[i + 1]) {
+      opts.driveFolderId = argv[++i].trim();
+    } else if (a === "--rclone-remote" && argv[i + 1]) {
+      opts.rcloneRemote = argv[++i].trim();
+    } else if (a === "--gain-db" && argv[i + 1]) {
+      opts.gainDb = Number(argv[++i]);
+    } else if (a === "--xfade" && argv[i + 1]) {
+      opts.xfadeSec = Number(argv[++i]);
+    } else if (a === "--only" && argv[i + 1]) {
+      opts.only = argv[++i].split(",").map((s) => s.trim()).filter(Boolean);
+    } else if (a === "--skip-sync") {
+      opts.skipSync = true;
+    } else if (a === "--sync-only") {
+      opts.syncOnly = true;
+    } else if (a === "--force-resync") {
+      opts.forceResync = true;
+    } else if (a === "--dry-run") {
+      opts.dryRun = true;
+    } else if (a === "--help" || a === "-h") {
+      console.log(`
+Usage:
+  node scripts/apply-bgm-library.mjs --project stories/<slug> [options]
+
+Options:
+  --schedule <file>         Override schedule JSON (default: stories/<slug>/audio/bgm/bgm_schedule.json)
+  --library <dir>           Local BGM cache dir (default: audio-library/master_bgm_library_10moods)
+  --drive-folder-id <id>    Google Drive folder ID (default: ${DEFAULT_DRIVE_FOLDER_ID})
+  --rclone-remote <name>    Override auto-detected rclone Drive remote
+  --gain-db <db>            BGM gain relative to -16 LUFS tracks (default: -10.0 -> ~-26 LUFS bed)
+  --xfade <sec>             Equal-power crossfade seconds (default: 4.0)
+  --only <part01,short01>   Mix only specified chunk IDs
+  --skip-sync               Skip Google Drive rclone sync check
+  --sync-only               Sync library from Google Drive and exit
+  --force-resync            Force rclone copy from Drive even if local cache exists
+  --dry-run                 Validate schedule & paths without writing audio
+`);
+      process.exit(0);
+    }
+  }
+  return opts;
+}
+
+function findRcloneBinary() {
+  const envBin = process.env.RCLONE_BIN;
+  if (envBin && fs.existsSync(envBin)) return envBin;
+  const cmd = process.platform === "win32" ? "where" : "which";
+  const r = spawnSync(cmd, ["rclone"], { encoding: "utf8", windowsHide: true });
+  if (r.status === 0 && r.stdout.trim()) {
+    return r.stdout.trim().split(/\r?\n/)[0].trim();
+  }
+  if (process.platform === "win32") {
+    const localApp = process.env.LOCALAPPDATA || "";
+    const wingetBase = path.join(localApp, "Microsoft", "WinGet", "Packages");
+    if (fs.existsSync(wingetBase)) {
+      for (const dir of fs.readdirSync(wingetBase)) {
+        if (!/^Rclone\.Rclone/i.test(dir)) continue;
+        const full = path.join(wingetBase, dir);
+        for (const sub of fs.readdirSync(full)) {
+          const cand = path.join(full, sub, "rclone.exe");
+          if (fs.existsSync(cand)) return cand;
+        }
+      }
+    }
+  }
+  return "";
+}
+
+function detectRcloneDriveRemote(rcloneBin, preferred = "") {
+  const res = spawnSync(rcloneBin, ["config", "dump"], { encoding: "utf8", windowsHide: true });
+  if (res.status !== 0) return "";
+  try {
+    const cfg = JSON.parse(res.stdout || "{}");
+    if (preferred && cfg[preferred]?.type === "drive") return preferred;
+    for (const [name, obj] of Object.entries(cfg)) {
+      if (obj && obj.type === "drive" && obj.token) return name;
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+
+function detectPythonBin() {
+  for (const bin of ["python3", "python"]) {
+    const r = spawnSync(bin, ["-c", "import numpy; print('ok')"], { encoding: "utf8", windowsHide: true });
+    if (r.status === 0 && (r.stdout || "").includes("ok")) return bin;
+  }
+  return "";
+}
+
+function probeDurationSec(audioPath) {
+  const r = spawnSync(
+    "ffprobe",
+    ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", audioPath],
+    { encoding: "utf8", windowsHide: true }
+  );
+  if (r.status !== 0) throw new Error(`ffprobe failed on ${audioPath}: ${r.stderr}`);
+  const val = Number((r.stdout || "").trim());
+  if (!Number.isFinite(val) || val <= 0) throw new Error(`Invalid duration for ${audioPath}`);
+  return val;
+}
+
+function syncLibraryFromDrive(opts) {
+  const builderPy = path.join(opts.libraryDir, "build_episode_bgm.py");
+  const normDir = path.join(opts.libraryDir, "normalized");
+  const alreadyPresent = fs.existsSync(builderPy) && fs.existsSync(normDir) && fs.readdirSync(normDir).length >= 10;
+
+  if (alreadyPresent && !opts.forceResync) {
+    console.log(`[apply-bgm] Local Master BGM Library ready: ${opts.libraryDir}`);
+    return;
+  }
+  if (opts.skipSync) {
+    throw new Error(`Master BGM Library not found at ${opts.libraryDir} and --skip-sync was set.`);
+  }
+
+  const rcloneBin = findRcloneBinary();
+  if (!rcloneBin) {
+    throw new Error("rclone not found! Install via: winget install Rclone.Rclone");
+  }
+  const remote = detectRcloneDriveRemote(rcloneBin, opts.rcloneRemote);
+  if (!remote) {
+    throw new Error("No Google Drive remote found in rclone config. Run: rclone config");
+  }
+
+  fs.mkdirSync(opts.libraryDir, { recursive: true });
+  console.log(`[apply-bgm] Syncing Master BGM Library from Google Drive folder ${opts.driveFolderId} -> ${opts.libraryDir}...`);
+  const args = [
+    "copy",
+    `${remote}:`,
+    opts.libraryDir,
+    "--drive-root-folder-id",
+    opts.driveFolderId,
+    "--transfers",
+    "6",
+    "--checkers",
+    "8",
+    "--progress"
+  ];
+  const r = spawnSync(rcloneBin, args, { stdio: "inherit", windowsHide: true });
+  if (r.status !== 0) {
+    throw new Error(`rclone sync failed (exit ${r.status}). Verify Drive access to folder ${opts.driveFolderId}.`);
+  }
+  console.log(`[apply-bgm] [OK] Master BGM Library synced to ${opts.libraryDir}`);
+}
+
+function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  syncLibraryFromDrive(opts);
+  if (opts.syncOnly) return;
+
+  if (!opts.projectDir || !fs.existsSync(opts.projectDir)) {
+    throw new Error("Missing or invalid --project directory (e.g. --project stories/my_story)");
+  }
+
+  const schedulePath =
+    opts.schedulePath || path.join(opts.projectDir, "audio", "bgm", "bgm_schedule.json");
+  if (!fs.existsSync(schedulePath)) {
+    throw new Error(
+      `Missing BGM schedule JSON: ${schedulePath}\nCreate it using the 10 mood IDs in references/bgm-master-library.md.`
+    );
+  }
+
+  const schedule = JSON.parse(fs.readFileSync(schedulePath, "utf8"));
+  const chunksMap = schedule.chunks || {};
+  const gainDb = opts.gainDb !== null ? opts.gainDb : Number(schedule.gainDb ?? -10.0);
+  const xfadeSec = opts.xfadeSec !== null ? opts.xfadeSec : Number(schedule.xfadeSec ?? 4.0);
+
+  const pythonBin = detectPythonBin();
+  if (!pythonBin && !opts.dryRun) {
+    throw new Error("Python 3 with numpy is required for build_episode_bgm.py (pip install numpy).");
+  }
+
+  const builderPy = path.join(opts.libraryDir, "build_episode_bgm.py");
+  const normDir = path.join(opts.libraryDir, "normalized");
+  const chunksDir = path.join(opts.projectDir, "audio", "chunks");
+  const rawBackupDir = path.join(opts.projectDir, "audio", "chunks_raw");
+  const bgmOutDir = path.join(opts.projectDir, "audio", "bgm", "rendered");
+  fs.mkdirSync(rawBackupDir, { recursive: true });
+  fs.mkdirSync(bgmOutDir, { recursive: true });
+
+  const targetIds = Object.keys(chunksMap).filter(
+    (id) => opts.only.length === 0 || opts.only.includes(id)
+  );
+  if (targetIds.length === 0) {
+    throw new Error("No matching chunk IDs found in bgm_schedule.json.");
+  }
+
+  console.log(
+    `[apply-bgm] Mixing ${targetIds.length} chunk(s) | gainDb=${gainDb} dB (~${(-16 + gainDb).toFixed(1)} LUFS bed) | xfade=${xfadeSec}s`
+  );
+
+  for (const chunkId of targetIds) {
+    const chunkPath = path.join(chunksDir, `${chunkId}.m4a`);
+    const rawPath = path.join(rawBackupDir, `${chunkId}.m4a`);
+    if (!fs.existsSync(rawPath)) {
+      if (!fs.existsSync(chunkPath)) {
+        throw new Error(`Missing voice chunk: ${chunkPath}`);
+      }
+      if (!opts.dryRun) {
+        fs.copyFileSync(chunkPath, rawPath);
+      }
+    }
+    const sourceVoice = fs.existsSync(rawPath) ? rawPath : chunkPath;
+    const voiceDur = probeDurationSec(sourceVoice);
+
+    // Normalize segments & auto-fill final segment duration to match voiceover 100%
+    const rawSegs = Array.isArray(chunksMap[chunkId]) ? chunksMap[chunkId] : [{ mood: String(chunksMap[chunkId]) }];
+    const segs = rawSegs.map((s) => ({ ...s }));
+    let usedDur = 0;
+    for (let i = 0; i < segs.length; i++) {
+      const moodDir = path.join(normDir, segs[i].mood);
+      if (!fs.existsSync(moodDir)) {
+        throw new Error(`Unknown mood "${segs[i].mood}" for ${chunkId} (not found in ${normDir})`);
+      }
+      if (i < segs.length - 1) {
+        const d = Number(segs[i].duration_sec);
+        if (!Number.isFinite(d) || d <= 0) {
+          throw new Error(`Non-final segment ${i} in ${chunkId} requires positive duration_sec`);
+        }
+        usedDur += d;
+      } else {
+        const rem = Number(segs[i].duration_sec) || Math.max(1.0, voiceDur - usedDur);
+        segs[i].duration_sec = Number(rem.toFixed(3));
+      }
+      segs[i].label = segs[i].label || `${chunkId}_s${i + 1}`;
+    }
+
+    const moodsSummary = segs.map((s) => `${s.mood}(${s.duration_sec}s)`).join(" -> ");
+    console.log(`  [${chunkId}] voice=${voiceDur.toFixed(2)}s | ${moodsSummary}`);
+    if (opts.dryRun) continue;
+
+    const segJsonPath = path.join(bgmOutDir, `${chunkId}_schedule.json`);
+    const bgmTrackPath = path.join(bgmOutDir, `${chunkId}_bgm.m4a`);
+    const tmpMixedPath = path.join(bgmOutDir, `${chunkId}_mixed_tmp.m4a`);
+    fs.writeFileSync(segJsonPath, JSON.stringify(segs, null, 2) + "\n", "utf8");
+
+    // 1. Stream-build equal-power crossfaded BGM track
+    const pyRes = spawnSync(
+      pythonBin,
+      [
+        builderPy,
+        "--library", normDir,
+        "--schedule", segJsonPath,
+        "--output", bgmTrackPath,
+        "--gain-db", String(gainDb),
+        "--xfade", String(xfadeSec)
+      ],
+      { stdio: "inherit", windowsHide: true }
+    );
+    if (pyRes.status !== 0 || !fs.existsSync(bgmTrackPath)) {
+      throw new Error(`build_episode_bgm.py failed for ${chunkId}`);
+    }
+
+    // 2. Mix voiceover + BGM bed non-destructively (duration=first, normalize=0, soft limiter)
+    const ffRes = spawnSync(
+      "ffmpeg",
+      [
+        "-y", "-v", "error",
+        "-i", sourceVoice,
+        "-i", bgmTrackPath,
+        "-filter_complex",
+        "[0:a]aformat=sample_rates=48000:channel_layouts=stereo[v];[1:a]aformat=sample_rates=48000:channel_layouts=stereo[b];[v][b]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95:attack=5:release=50[out]",
+        "-map", "[out]",
+        "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+        "-movflags", "+faststart",
+        tmpMixedPath
+      ],
+      { encoding: "utf8", windowsHide: true }
+    );
+    if (ffRes.status !== 0 || !fs.existsSync(tmpMixedPath)) {
+      throw new Error(`FFmpeg mix failed for ${chunkId}: ${ffRes.stderr}`);
+    }
+    fs.renameSync(tmpMixedPath, chunkPath);
+  }
+
+  console.log(`[apply-bgm] [DONE] Mixed BGM into ${targetIds.length} chunk(s). Raw voice safely preserved in audio/chunks_raw/.`);
+}
+
+main();

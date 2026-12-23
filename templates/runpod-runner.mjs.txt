@@ -85,7 +85,9 @@ Options:
   --overwrite-remote        Delete existing remote target MP4(s) on Drive before rendering
   --fps <30|60>             Optional FPS override (30fps cuts time, cost & file size by ~50%)
   --gpu <auto|gpuId>        GPU model ID or "auto" (default: auto -> 4000 Ada -> 3090 -> A4500 -> A4000 -> L4)
-  --gpu-count <auto|1|2|4>  Multi-GPU parallel rendering (default: auto -> 4->2->1 for >=8 parts (2 workers/GPU + BG upload + local concat), 2->1 for >=3)
+  --gpu-count <auto|1|2|3|4> Multi-GPU parallel rendering (default: auto -> 4->3->2->1)
+  --min-gpus <1|2|3|4>      Minimum GPU count floor (default: 1; set 2 to never fall back to 1x)
+  --tier-retries <N>        Retry rounds per GPU-count tier on HTTP 400 with random 10-25s delay before stepping down (default: 3)
   --cloud <ALL|COMMUNITY|SECURE>
                             Cloud tier preference (default: ALL = COMMUNITY first, SECURE fallback)
   --max-price <usd>         Hard hourly price cap in USD/hr per GPU (default: 0.35 — blocks overpriced 4090s)
@@ -114,9 +116,12 @@ function parseArgs(argv) {
     fps: 0,
     gpu: "auto",
     gpuCount: "auto",
+    minGpus: 1,
+    tierRetries: 3,
     cloud: "ALL",
     maxPrice: 0.35,
     maxHours: 2.0,
+    maxHoursExplicit: false,
     disk: 50,
     image: "",
     rcloneRemote: "",
@@ -178,6 +183,14 @@ function parseArgs(argv) {
         }
         opts.gpuCount = n;
       }
+    } else if (a === "--min-gpus" && argv[i + 1]) {
+      const m = Number(argv[++i]);
+      if (![1, 2, 3, 4].includes(m)) {
+        throw new Error(`Invalid --min-gpus "${m}". Expected 1, 2, 3, or 4.`);
+      }
+      opts.minGpus = m;
+    } else if (a === "--tier-retries" && argv[i + 1]) {
+      opts.tierRetries = Math.max(1, Math.min(20, Math.round(Number(argv[++i]) || 3)));
     } else if (a === "--cloud" && argv[i + 1]) {
       const c = argv[++i].trim().toUpperCase();
       if (!["ALL", "COMMUNITY", "SECURE"].includes(c)) {
@@ -188,6 +201,7 @@ function parseArgs(argv) {
       opts.maxPrice = Math.max(0.05, Number(argv[++i]) || 0.35);
     } else if (a === "--max-hours" && argv[i + 1]) {
       opts.maxHours = Math.max(0.25, Math.min(12, Number(argv[++i]) || 2.0));
+      opts.maxHoursExplicit = true;
     } else if (a === "--disk" && argv[i + 1]) {
       opts.disk = Math.max(20, Math.min(200, Math.round(Number(argv[++i]) || 50)));
     } else if (a === "--image" && argv[i + 1]) {
@@ -604,27 +618,20 @@ function buildGpuCandidates(gpus, opts, blacklist = null) {
 
 function resolveGpuCountCascade(opts) {
   if (opts.only === "shorts") return [1];
-  let partCount = 0;
-  try {
-    const buildDir = path.join(opts.projectDir, "build");
-    if (fs.existsSync(buildDir)) {
-      partCount = fs
-        .readdirSync(buildDir)
-        .filter((d) => /^part\d+(?:_hd2d)?$/i.test(d) && fs.statSync(path.join(buildDir, d)).isDirectory()).length;
-    }
-  } catch {
-    // ignore
-  }
+  let cascade;
   if (opts.gpuCount === "auto") {
-    if (partCount >= 8) return [4, 2, 1];
-    if (partCount >= 3) return [2, 1];
-    return [1];
+    cascade = [4, 3, 2, 1];
+  } else {
+    const req = Number(opts.gpuCount) || 1;
+    if (req >= 8) cascade = [8, 4, 3, 2, 1];
+    else if (req >= 4) cascade = [4, 3, 2, 1];
+    else if (req === 3) cascade = [3, 2, 1];
+    else if (req >= 2) cascade = [2, 1];
+    else cascade = [1];
   }
-  const req = Number(opts.gpuCount) || 1;
-  if (req >= 8) return [8, 4, 2, 1];
-  if (req >= 4) return [4, 2, 1];
-  if (req >= 2) return [2, 1];
-  return [1];
+  const minG = Number(opts.minGpus) || 1;
+  const filtered = cascade.filter((n) => n >= minG);
+  return filtered.length > 0 ? filtered : [cascade[0]];
 }
 
 function resolveContainerImageAndCuda(gpuId, customImage) {
@@ -638,7 +645,27 @@ function resolveContainerImageAndCuda(gpuId, customImage) {
   return { image: DEFAULT_IMAGE_CU124, minCudaVersion: "12.4" };
 }
 
-function buildBootstrapCommand(requireCuda = true) {
+function detectNeedsChrome(projectDir) {
+  try {
+    const dataDir = path.join(projectDir, "data");
+    if (!fs.existsSync(dataDir)) return true;
+    const files = fs.readdirSync(dataDir).filter((f) => /^(part|short)\d+(?:_hd2d)?\.json$/i.test(f));
+    if (files.length === 0) return true;
+    for (const f of files) {
+      const spec = JSON.parse(fs.readFileSync(path.join(dataDir, f), "utf8"));
+      if (spec.allowThaiVisualText) return true;
+      for (const s of spec.scenes || []) {
+        if ((s.title && String(s.title).trim()) || (s.chapter && String(s.chapter).trim())) return true;
+        if (Array.isArray(s.cast) && s.cast.length > 0) return true;
+      }
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function buildBootstrapCommand(requireCuda = true, needsChrome = true) {
   const cudaGuardLines = requireCuda
     ? [
         "echo '[RUNPOD-BOOT] Running 2-second fail-fast CUDA compute health check...'",
@@ -692,16 +719,20 @@ function buildBootstrapCommand(requireCuda = true) {
     "  echo '[RUNPOD-BOOT] Installing rclone...'",
     "  curl -fsSL https://rclone.org/install.sh | bash",
     "fi",
-    "if ! command -v google-chrome >/dev/null 2>&1 && ! command -v google-chrome-stable >/dev/null 2>&1; then",
-    "  echo '[RUNPOD-BOOT] Installing google-chrome-stable for Thai title cards...'",
-    "  apt-get update -qq && apt-get install -y -qq wget gnupg libgbm1 libnss3 libatk-bridge2.0-0 libxkbcommon0 libdrm2 libxdamage1 libxfixes3 libxrandr2 libpango-1.0-0 libcairo2",
-    "  apt-get install -y -qq libasound2t64 || apt-get install -y -qq libasound2 || true",
-    "  wget -q -O /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb",
-    "  apt-get install -y -qq /tmp/chrome.deb && rm -f /tmp/chrome.deb",
-    "fi",
+    ...(needsChrome
+      ? [
+          "if ! command -v google-chrome >/dev/null 2>&1 && ! command -v google-chrome-stable >/dev/null 2>&1; then",
+          "  echo '[RUNPOD-BOOT] Installing google-chrome-stable for Thai title cards...'",
+          "  apt-get update -qq && apt-get install -y -qq wget gnupg libgbm1 libnss3 libatk-bridge2.0-0 libxkbcommon0 libdrm2 libxdamage1 libxfixes3 libxrandr2 libpango-1.0-0 libcairo2",
+          "  apt-get install -y -qq libasound2t64 || apt-get install -y -qq libasound2 || true",
+          "  wget -q --timeout=30 --tries=3 -O /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb",
+          "  apt-get install -y -qq /tmp/chrome.deb && rm -f /tmp/chrome.deb",
+          "fi"
+        ]
+      : ["echo '[RUNPOD-BOOT] Skipping google-chrome-stable (0 Thai title cards / pure GPU-Cinema inserts).'"]),
     "python3 -c 'from transformers import AutoImageProcessor, AutoModelForDepthEstimation; import accelerate, PIL' 2>/dev/null || {",
     "  echo '[RUNPOD-BOOT] Installing transformers>=4.44,<4.50, accelerate, huggingface_hub & pillow...'",
-    "  pip install -q --no-cache-dir 'transformers>=4.44,<4.50' accelerate huggingface_hub pillow",
+    "  pip install --default-timeout=30 --retries=3 --no-cache-dir --progress-bar off 'transformers>=4.44,<4.50' 'accelerate>=0.34,<1.2' 'huggingface_hub>=0.25,<1.0' pillow",
     "}",
     "mkdir -p /root/.config/rclone /workspace/work /workspace/renders_backup",
     "printf '%s' \"$RCLONE_CONF_B64\" | base64 -d > /root/.config/rclone/rclone.conf",
@@ -753,9 +784,13 @@ async function streamPodLogsUntilDone(apiKey, podId, timeoutMs, guardOpts = {}) 
   let hostMeta = {};
   let lastStatus = "PROVISIONING";
   let bootSeen = false;
+  let renderLaunched = false;
   let containerNotFoundCount = 0;
   let runningAt = 0;
+  let lastLogAt = 0;
   const BOOT_TIMEOUT_MS = 5 * 60_000;
+  const SETUP_TIMEOUT_MS = 8 * 60_000;
+  const LOG_SILENCE_TIMEOUT_MS = 5 * 60_000;
 
   // 1. Wait until pod leaves PROVISIONING/STARTING (or fails early)
   while (Date.now() - startedAt < timeoutMs) {
@@ -767,6 +802,7 @@ async function streamPodLogsUntilDone(apiKey, podId, timeoutMs, guardOpts = {}) 
     }
     if (st === "RUNNING") {
       runningAt = Date.now();
+      lastLogAt = Date.now();
       break;
     }
     if (["EXITED", "TERMINATED", "ERROR"].includes(st)) {
@@ -811,13 +847,26 @@ async function streamPodLogsUntilDone(apiKey, podId, timeoutMs, guardOpts = {}) 
     while (Date.now() - startedAt < timeoutMs && !polledTerminalStatus && !badHostReason) {
       const ac = new AbortController();
       const abortCheck = setInterval(() => {
-        if (!bootSeen && runningAt > 0 && Date.now() - runningAt >= BOOT_TIMEOUT_MS) {
+        const now = Date.now();
+        if (!bootSeen && runningAt > 0 && now - runningAt >= BOOT_TIMEOUT_MS) {
           badHostReason = "Container failed to start within 5m after RUNNING (stuck host)";
           console.error(`[runpod-runner] [GUARD] ${badHostReason} -> aborting pod and failing over!`);
           ac.abort();
           return;
         }
-        if (polledTerminalStatus || badHostReason || Date.now() - startedAt >= timeoutMs) ac.abort();
+        if (bootSeen && !renderLaunched && runningAt > 0 && now - runningAt >= SETUP_TIMEOUT_MS) {
+          badHostReason = "Setup/install timeout (>8m without launching render_worker.py — throttled or hung host)";
+          console.error(`[runpod-runner] [GUARD] ${badHostReason} -> aborting pod and failing over!`);
+          ac.abort();
+          return;
+        }
+        if (lastLogAt > 0 && now - lastLogAt >= LOG_SILENCE_TIMEOUT_MS) {
+          badHostReason = "Pod log silence timeout (>5m with no output — hung apt/pip/render process)";
+          console.error(`[runpod-runner] [GUARD] ${badHostReason} -> aborting pod and failing over!`);
+          ac.abort();
+          return;
+        }
+        if (polledTerminalStatus || badHostReason || now - startedAt >= timeoutMs) ac.abort();
       }, 2000);
 
       try {
@@ -866,6 +915,7 @@ async function streamPodLogsUntilDone(apiKey, podId, timeoutMs, guardOpts = {}) 
               } catch {
                 // raw text
               }
+              lastLogAt = Date.now();
               console.log(`  [pod] ${textLine}`);
 
               if (
@@ -874,6 +924,13 @@ async function streamPodLogsUntilDone(apiKey, podId, timeoutMs, guardOpts = {}) 
                 textLine.includes("[RUNPOD-CUDA-OK]")
               ) {
                 bootSeen = true;
+              }
+              if (
+                textLine.includes("Launching /workspace/work/render_worker.py") ||
+                textLine.includes("[GPU-CINEMA]") ||
+                textLine.includes("[RENDER]")
+              ) {
+                renderLaunched = true;
               }
 
               if (!bootSeen && /container not found after polling/i.test(textLine)) {
@@ -1252,6 +1309,18 @@ async function handleRender(opts) {
   const zipMb = fs.existsSync(zipPath) ? (fs.statSync(zipPath).size / (1024 * 1024)).toFixed(2) : "0.00";
 
   const apiKey = loadRunpodApiKey();
+  if (!opts.maxHoursExplicit && opts.only !== "shorts") {
+    try {
+      const bDir = path.join(opts.projectDir, "build");
+      if (fs.existsSync(bDir)) {
+        const pCnt = fs.readdirSync(bDir).filter((d) => /^part\d+(?:_hd2d)?$/i.test(d)).length;
+        if (pCnt >= 15 && opts.maxHours < 3.0) {
+          opts.maxHours = 3.0;
+          console.log(`[runpod-runner] Auto-raised --max-hours to 3.0h for long series (${pCnt} parts).`);
+        }
+      }
+    } catch { /* ignore */ }
+  }
   const stopAtIso = new Date(Date.now() + opts.maxHours * 3600_000).toISOString();
 
   console.log(`\n[runpod-runner] Project      : ${opts.projectName} (${opts.projectDir})`);
@@ -1311,8 +1380,11 @@ async function handleRender(opts) {
   }
 
   const requireCuda = !opts.allowCpuFallback;
+  const needsChrome = detectNeedsChrome(opts.projectDir);
+  console.log(`[runpod-runner] Watchdogs    : boot=5m | setup=8m | logSilence=5m | installChrome=${needsChrome}`);
+  console.log(`[runpod-runner] Tier Retry   : ${opts.tierRetries} round(s)/tier (random 10-25s delay on HTTP 400 before stepping down, minGpus=${opts.minGpus})`);
   const rcloneConfB64 = extractRcloneSectionBase64(rcloneBin, remote);
-  const bootstrapCmd = buildBootstrapCommand(requireCuda);
+  const bootstrapCmd = buildBootstrapCommand(requireCuda, needsChrome);
   const safePodName = `hf-render-${opts.projectName.replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 40)}`;
 
   let createdPod = null;
@@ -1335,60 +1407,86 @@ async function handleRender(opts) {
       );
     }
 
-    for (const gpuCount of gpuCountCascade) {
+    for (let tierIdx = 0; tierIdx < gpuCountCascade.length; tierIdx++) {
+      const gpuCount = gpuCountCascade[tierIdx];
       if (createdPod?.id) break;
-      for (const cand of attemptCandidates) {
-        const { image, minCudaVersion } = resolveContainerImageAndCuda(cand.gpuId, opts.image);
-        const env = {
-          NVIDIA_DRIVER_CAPABILITIES: "all",
-          PYTHONUNBUFFERED: "1",
-          PROJECT_NAME: opts.projectName,
-          RCLONE_REMOTE: remote,
-          RCLONE_CONF_B64: rcloneConfB64,
-          RENDER_ONLY: opts.only,
-          RUNPOD_REQUIRE_CUDA: requireCuda ? "1" : "0",
-          RUNPOD_GPU_COUNT: String(gpuCount),
-          RUNPOD_LOCAL_CONCAT: "1"
-        };
-        if (opts.fps > 0) env.RENDER_FPS = String(opts.fps);
+      const maxRounds = opts.tierRetries || 3;
 
-        const payload = {
-          name: safePodName,
-          image,
-          cloud: cand.cloud,
-          gpu: {
-            id: cand.gpuId,
-            count: gpuCount,
-            minCudaVersion,
-            minVcpuCountPerGpu: 4,
-            minRamPerGpu: 16
-          },
-          disk: opts.disk,
-          stopAt: stopAtIso,
-          restarts: {
-            policy: "NEVER",
-            terminateOnExit: true
-          },
-          entrypoint: ["/bin/bash", "-lc"],
-          cmd: [bootstrapCmd],
-          env
-        };
+      for (let round = 1; round <= maxRounds; round++) {
+        if (createdPod?.id) break;
+        let sawCapacity400 = false;
 
-        try {
-          const totalEstHr = cand.hourlyUsd * gpuCount;
+        for (const cand of attemptCandidates) {
+          const { image, minCudaVersion } = resolveContainerImageAndCuda(cand.gpuId, opts.image);
+          const env = {
+            NVIDIA_DRIVER_CAPABILITIES: "all",
+            PYTHONUNBUFFERED: "1",
+            PROJECT_NAME: opts.projectName,
+            RCLONE_REMOTE: remote,
+            RCLONE_CONF_B64: rcloneConfB64,
+            RENDER_ONLY: opts.only,
+            RUNPOD_REQUIRE_CUDA: requireCuda ? "1" : "0",
+            RUNPOD_GPU_COUNT: String(gpuCount),
+            RUNPOD_LOCAL_CONCAT: "1"
+          };
+          if (opts.fps > 0) env.RENDER_FPS = String(opts.fps);
+
+          const payload = {
+            name: safePodName,
+            image,
+            cloud: cand.cloud,
+            gpu: {
+              id: cand.gpuId,
+              count: gpuCount,
+              minCudaVersion,
+              minVcpuCountPerGpu: 4,
+              minRamPerGpu: 16
+            },
+            disk: opts.disk,
+            stopAt: stopAtIso,
+            restarts: {
+              policy: "NEVER",
+              terminateOnExit: true
+            },
+            entrypoint: ["/bin/bash", "-lc"],
+            cmd: [bootstrapCmd],
+            env
+          };
+
+          try {
+            const totalEstHr = cand.hourlyUsd * gpuCount;
+            console.log(
+              `\n[runpod-runner] [Attempt ${attempt}/${MAX_CUDA_FAILOVER_ATTEMPTS} | Tier ${gpuCount}x | Round ${round}/${maxRounds}] Creating pod "${safePodName}" on ${gpuCount}x ${cand.gpuId} (${cand.cloud}, $${totalEstHr.toFixed(2)}/hr total)...`
+            );
+            const { data } = await runpodFetch(apiKey, "/pods", {
+              method: "POST",
+              body: JSON.stringify(payload)
+            });
+            createdPod = data;
+            chosenCandidate = cand;
+            chosenGpuCount = gpuCount;
+            break;
+          } catch (err) {
+            const is400 = err.status === 400 || err.status === 429 || /HTTP 400|no longer any instances|no available/i.test(err.message || "");
+            if (is400) sawCapacity400 = true;
+            console.warn(`[runpod-runner] [WARN] Candidate ${gpuCount}x ${cand.gpuId} (${cand.cloud}) rejected: ${err.message}`);
+            if (is400) {
+              await sleep(600 + Math.floor(Math.random() * 900));
+            }
+          }
+        }
+
+        if (!createdPod?.id && sawCapacity400 && round < maxRounds) {
+          const jitterMs = 10_000 + Math.floor(Math.random() * 15_001);
           console.log(
-            `\n[runpod-runner] [Attempt ${attempt}/${MAX_CUDA_FAILOVER_ATTEMPTS}] Creating pod "${safePodName}" on ${gpuCount}x ${cand.gpuId} (${cand.cloud}, $${totalEstHr.toFixed(2)}/hr total)...`
+            `[runpod-runner] [Tier ${gpuCount}x | Round ${round}/${maxRounds}] No capacity (HTTP 400). Waiting ${(jitterMs / 1000).toFixed(1)}s random delay before retrying ${gpuCount}x...`
           );
-          const { data } = await runpodFetch(apiKey, "/pods", {
-            method: "POST",
-            body: JSON.stringify(payload)
-          });
-          createdPod = data;
-          chosenCandidate = cand;
-          chosenGpuCount = gpuCount;
-          break;
-        } catch (err) {
-          console.warn(`[runpod-runner] [WARN] Candidate ${gpuCount}x ${cand.gpuId} (${cand.cloud}) rejected: ${err.message}`);
+          await sleep(jitterMs);
+        } else if (!createdPod?.id && round >= maxRounds && tierIdx + 1 < gpuCountCascade.length) {
+          const nextTier = gpuCountCascade[tierIdx + 1];
+          console.log(
+            `[runpod-runner] [Tier ${gpuCount}x] Exhausted ${maxRounds} round(s) -> stepping down to ${nextTier}x...`
+          );
         }
       }
     }

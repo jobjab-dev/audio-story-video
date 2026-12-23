@@ -1,0 +1,102 @@
+<#
+.SYNOPSIS
+  Assemble Multi-EP videos + 1 Seamless Full Omnibus MP4 from RunPod-rendered part01..partNN_16x9.mp4.
+  Reads stories/<slug>/episodes/ep*.json automatically (each with "episode", "parts", "hookVisual", "hookAudio").
+  Renders short ~28s EP hooks locally via FFmpeg matching rendered part FPS, then instant -c copy concat!
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File stories\<slug>\scripts\concat-episodes.ps1
+#>
+
+param(
+    [string]$ProjectDir = ""
+)
+
+$ErrorActionPreference = "Stop"
+if (-not $ProjectDir) {
+    $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+    $ProjectDir = if ((Split-Path -Leaf $ScriptDir) -eq "scripts") { Split-Path -Parent $ScriptDir } else { $ScriptDir }
+}
+$Slug = Split-Path -Leaf $ProjectDir
+$RendersDir = Join-Path $ProjectDir "renders"
+$OutDir = Join-Path $RendersDir "final_videos"
+$HooksDir = Join-Path $RendersDir "_hooks_tmp"
+$EpDir = Join-Path $ProjectDir "episodes"
+
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+New-Item -ItemType Directory -Force -Path $HooksDir | Out-Null
+
+$epFiles = Get-ChildItem -Path $EpDir -Filter "ep*.json" | Sort-Object Name
+if ($epFiles.Count -eq 0) {
+    Write-Error "No episodes/ep*.json found in $EpDir"
+    exit 1
+}
+
+# Detect FPS from part01_16x9.mp4
+$firstPart = Join-Path $RendersDir "part01_16x9.mp4"
+if (-not (Test-Path $firstPart)) {
+    Write-Error "Missing $firstPart — run runpod-runner.mjs first!"
+    exit 1
+}
+$fpsRaw = & ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of default=noprint_wrappers=1:nokey=1 $firstPart
+$fpsNum = 30
+if ($fpsRaw -match "^(\d+)/(\d+)$") { $fpsNum = [int]([double]$Matches[1] / [double]$Matches[2]) }
+elseif ($fpsRaw -match "^\d+$") { $fpsNum = [int]$fpsRaw }
+Write-Host "Detected rendered parts FPS: $fpsNum" -ForegroundColor Cyan
+
+function Join-Videos([string]$OutName, [string[]]$Files) {
+    $listPath = Join-Path $HooksDir "$OutName.txt"
+    $lines = $Files | ForEach-Object { "file '$($_.Replace('\', '/'))'" }
+    [System.IO.File]::WriteAllLines($listPath, $lines, (New-Object System.Text.UTF8Encoding $false))
+    $dst = Join-Path $OutDir $OutName
+    Write-Host "Concatenating -> $OutName ($($Files.Count) clips)..." -ForegroundColor Green
+    & ffmpeg -y -v error -f concat -safe 0 -i $listPath -c copy -movflags +faststart $dst
+    $szMB = [math]::Round((Get-Item $dst).Length / 1MB, 1)
+    Write-Host "  OK: $dst ($szMB MB)" -ForegroundColor Cyan
+}
+
+$allPartMp4s = @()
+$firstHookMp4 = $null
+$epIdx = 0
+
+foreach ($ef in $epFiles) {
+    $epIdx++
+    $spec = Get-Content -Raw -Encoding UTF8 $ef.FullName | ConvertFrom-Json
+    $epId = $spec.episode
+    $hookImg = Join-Path $ProjectDir "assets\inserts\${epId}_hook.jpg"
+    $hookAud = Join-Path $ProjectDir "audio\episodes\${epId}_hook_master.m4a"
+    if (-not (Test-Path $hookAud)) { $hookAud = Join-Path $ProjectDir "audio\episodes\${epId}_hook.m4a" }
+
+    $epClips = @()
+    if ((Test-Path $hookImg) -and (Test-Path $hookAud)) {
+        $outHook = Join-Path $HooksDir "${epId}_hook.mp4"
+        $durStr = & ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 $hookAud
+        $dur = [double]$durStr
+        $frames = [int][math]::Ceiling($dur * $fpsNum)
+        Write-Host "Rendering intro hook: ${epId}_hook.mp4 ($($dur.ToString('F2'))s @ ${fpsNum}fps)..." -ForegroundColor Yellow
+        $vf = "scale=2112:1188:force_original_aspect_ratio=increase,crop=2112:1188,zoompan=z='min(1.0+0.08*on/$frames,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1920x1080:fps=$fpsNum,fade=t=in:st=0:d=0.6,fade=t=out:st=$($dur - 0.5):d=0.5,format=yuv420p"
+        & ffmpeg -y -v error -loop 1 -i $hookImg -i $hookAud `
+            -vf $vf -t $durStr `
+            -c:v libx264 -preset fast -crf 18 -r $fpsNum -pix_fmt yuv420p -video_track_timescale ($fpsNum * 1000) `
+            -c:a aac -b:a 192k -ar 48000 -ac 2 -movflags +faststart -shortest $outHook
+        $epClips += $outHook
+        if ($epIdx -eq 1) { $firstHookMp4 = $outHook }
+    }
+
+    foreach ($pt in $spec.parts) {
+        $mp4 = Join-Path $RendersDir "${pt}_16x9.mp4"
+        if (-not (Test-Path $mp4)) { throw "Missing rendered part: $mp4" }
+        $epClips += $mp4
+        $allPartMp4s += $mp4
+    }
+
+    $epNum = "{0:D2}" -f $epIdx
+    Join-Videos "${epNum}_${Slug}_${epId}.mp4" $epClips
+}
+
+# Final seamless Full Omnibus (EP1 hook only + all parts, zero mid-video EP2..N hooks!)
+$omniClips = if ($firstHookMp4) { @($firstHookMp4) + $allPartMp4s } else { $allPartMp4s }
+$omniNum = "{0:D2}" -f ($epIdx + 1)
+Join-Videos "${omniNum}_${Slug}_FULL_OMNIBUS.mp4" $omniClips
+
+Write-Host "`nALL $($epIdx + 1) FINAL VIDEOS READY in: $OutDir" -ForegroundColor Green

@@ -1179,9 +1179,10 @@ export function auditScenePart(partPath, ctx = {}) {
       }
     }
 
-    // Visual Variety tracking
+    // Visual Variety tracking (skip legacy SVG bg+shot+cam check on GPU-Cinema insert-only parts)
+    const isInsertOnlyCinema = isV3Hd2d && scenes.every((sc) => Boolean(sc.insert) && (!Array.isArray(sc.cast) || sc.cast.length === 0));
     const sig = `${s.bg || ""}|${shot}|${s.cam || "static"}`;
-    if (sig === prevSig) {
+    if (!isInsertOnlyCinema && sig === prevSig) {
       sameSigRun++;
       if (sameSigRun === 4) {
         pushVariety(
@@ -1285,8 +1286,9 @@ export function auditScenePart(partPath, ctx = {}) {
     }
   }
 
-  // Long-part visual variety checks
-  if (Number.isFinite(dur) && dur >= 240) {
+  // Long-part visual variety checks (skip legacy SVG mood/shot checks on GPU-Cinema insert-only parts)
+  const isInsertOnlyPart = isV3Hd2d && scenes.every((sc) => Boolean(sc.insert) && (!Array.isArray(sc.cast) || sc.cast.length === 0));
+  if (!isInsertOnlyPart && Number.isFinite(dur) && dur >= 240) {
     if (!hasMediumOrCloseup) {
       pushVariety(`[variety:${label}] dur=${dur}s (>=240s) has zero medium or closeup shots`);
     }
