@@ -33,7 +33,7 @@ Detect the active runtime before generating assets or running build/render scrip
 
 | Phase | Artifact Produced | Mandatory Gate / Rule |
 |---|---|---|
-| **0. Intake & Style** | Topic/source, **Copyright & Source-Type Gate** (`public-domain` / `copyrighted-nonfiction-facts` / `copyrighted-fiction`), audience, duration, **Publishing Format** (`single-full` vs **`multi-ep-plus-omnibus`** for 2h+ books), **Visual Mode**, **Whole-Story Art Style (`styleMode`)**, **Video Motion Mode**, **Shot Density / Flow Budget**, `16:9` / `9:16`, **Global Language-Neutral Visuals** (subtitles `off`, ZERO Thai text on Thumbnail & Opening Frame/Overlays for YouTube Auto-Dub) | **HARD GATE:** Check copyright status (global US 70-year post-mortem / pre-1931 standard) & **WARN user at Step 0** whenever any source is modern/copyrighted! Confirm visual mode, `styleMode`, Motion Mode, Shot Density, and Publishing Format before authoring `flow-queue.json`, writing rigs, or generating assets. |
+| **0. Intake & Style** | Topic/source, **Copyright & Source-Type Gate** (`public-domain` / `copyrighted-nonfiction-facts` / `copyrighted-fiction`), audience, duration, **Episode Split / Publishing Format** (`single-full` / `multi-ep` / `multi-ep-plus-omnibus` / `custom` — MUST ask for long videos `>= 45–60 min`), **Thumbnail Style** (`thai-headline` / `global-zero-text` / `clean-art` / `dual-pack` / `custom`), **Visual Mode**, **Whole-Story Art Style (`styleMode`)**, **Video Motion Mode**, **Shot Density / Flow Budget**, `16:9` / `9:16`, **In-Video Text / Auto-Dub Setting** (subtitles `off`, omit on-screen Thai title/chapter overlays unless `allowThaiVisualText: true`) | **HARD GATE:** Check copyright status (global US 70-year post-mortem / pre-1931 standard) & **WARN user at Step 0** whenever any source is modern/copyrighted! Ask the user to choose **Episode Split** (when video is long) and **Thumbnail Style** alongside visual mode, `styleMode`, Motion Mode, and Shot Density before authoring `flow-queue.json`, writing rigs, or generating assets. |
 | **0.5. Script** *(if no audio)* | `script/<story>_script.txt` | **5–10s Micro-Hook Gate** (`80–150` Thai chars, `<= 160` max) + unabridged act-by-act budget (`~775` Thai chars/min). |
 | **1. Audio & Text** | `audio/chunks/partXX.m4a` (+ optional pre-mixed 10-mood BGM) + `transcripts/parts_compact/partXX.txt` | **Voice-First Gate:** Quote cost / confirm approved master voiceover before slicing (`300s`) and one-time Whisper transcription (`start-end\|text`). |
 | **2. Assets & Art** | **Option B v3 (Flagship):** Full-Story `character-bible.json` ➔ `characters/<storyCode>_<char>_<stage>.png` ➔ `flow-queue.json` ➔ `assets/raw_flow/` ➔ `ingest-flow.mjs` (or flat `assets/inserts/` in Cloud Mode) ➔ `qa_assets_sheet.html`; **Option A (Backup):** `characters.svg` + `backgrounds.js`; **Option C:** Hybrid 80/20 | **Full-Story Lifecycle + Human Character Approval Gate (Option B v3):** Read ALL transcripts (`part01..partNN`) first to lock every character age/form stage (`child`/`novice`/`teen`/`adult`/`elder`/`disguise`) with unique `<= 22`-char filenames in `characters/` + `character-bible.json`. Stop after Phase 1 (`master_char`) to verify ALL age stages side-by-side before Phase 2/3. Load `references/flow-hd2d-v3.md`. |
@@ -41,7 +41,7 @@ Detect the active runtime before generating assets or running build/render scrip
 | **4. Author JSON** | `data/part01.json` .. `data/partNN.json` | Single session, batch-read 3–4 transcripts -> batch-write 3–4 compact JSONs (`shot`, `transition`, `beats[].macro`, `insert`, `videoCutscene`). Snap internal cuts strictly to transcript cues (never linearly rescale internal cuts). |
 | **5. Build & QA** | `build/part01/` .. `build/partNN/` | `node engine-hd2d\scripts\build-hd2d.mjs stories\<slug> all --fps 30|60` + `node scripts\qa-series.mjs --root stories\<slug> --all --check-flow --check-meta` (**0 Chrome, <2s**). |
 | **6. Render & Mix** | `renders/partXX_16x9.mp4` + `renders/full_story_16x9.mp4` (+ `renders/final_videos/` for Multi-EP + Omnibus) | Default RunPod `scripts/runpod-runner.mjs` (auto-raises `--max-hours 3` for `>= 15` parts) + optional `scripts/concat-episodes.ps1` (`-c copy`, 0 re-encode). |
-| **7. Publish Pack** | `YOUTUBE_METADATA.md` + Global Zero-Thai-Text `1280×720` Thumbnail + Day-1 Companion `9:16` Short | Titles strictly `<= 95` UTF-16 chars (first 40 chars = Science Paradox Hook); **ZERO Thai text on Thumbnail & Opening Frame** (YouTube Auto-Dub ready); separate YouTube vs Facebook descriptions; auto-check Roadmap. |
+| **7. Publish Pack** | `YOUTUBE_METADATA.md` + User-Selected `1280×720` Thumbnail(s) (per chosen `thumbnailStyle`, 1 per EP/Omnibus if split) + Day-1 Companion `9:16` Short | Titles strictly `<= 95` UTF-16 chars (first 40 chars = Hook); generate thumbnail(s) matching the user's chosen `thumbnailStyle` (ask first if not yet chosen); separate YouTube vs Facebook descriptions; auto-check Roadmap. |
 
 ---
 
@@ -58,12 +58,17 @@ Before creating any art, rigs, or queues, confirm:
        - **NEVER** title or market the video as `"หนังสือเสียงฉบับเต็มของเล่ม X"` or `"เล่าทั้งเล่ม X"` (DMCA audiobook-substitution risk).
        - Credit any modern book solely at the bottom of the description under **`แหล่งอ้างอิง / หนังสือแนะนำอ่านเพิ่มเติม (Further Reading)`** and keep living/copyrighted author names out of SEO tags.
      - **`copyrighted-fiction` (Copyrighted Novels / Sci-Fi still within 70 years post-mortem — HARD WARN & BLOCK FULL ADAPTATION AT STEP 0):** Applies even if Thai 50-year post-mortem expired while US 70-year protection still holds. Scene-by-scene retelling risks a **Derivative Work / DMCA Strike**. **WARN the user clearly at Step 0** and offer ONLY safe compliant paths: (a) switch to a worldwide **Public Domain** classic (`pre-1931` & `d. > 70y`), (b) extract ONLY the real underlying scientific concept / thought experiment and create a **100% original fictional protagonist & story world** (`references/science-storytelling.md`), or (c) produce a short transformative analytical commentary / review.
-2. **Target duration & Multi-EP + Full Omnibus Architecture (for 2h–5h+ books):**
-   - Chunk into 5-minute parts (`12–48+` parts) for **1–5+ hour** unabridged videos.
-   - For books `>= 2 hours` planned as **N Episodes + 1 Full Omnibus** (e.g., 4 EPs + 1 Full Omnibus = 5 YouTube videos):
-     - Keep `part01..partNN` strictly **pure chapter audio & visuals** (NEVER bake EP 2..N recap hooks into `part07`, `part13`, etc. — otherwise the Omnibus has awkward mid-story hook breaks!).
+2. **Target Duration & Episode Splitting Choice (MANDATORY ASK FOR LONG VIDEOS `>= 45–60 min`):**
+   - Internally chunk audio into 5-minute render parts (`part01..partNN`) for stable rendering.
+   - **Whenever the story/audio is long (`>= 45–60 min` or multi-chapter / 2h+ books), explicitly ask the user how they want to split & publish it (`publishingFormat`):**
+     1. **`single-full` (คลิปเดียวจบ):** Combine all parts into 1 full-length video (`renders/full_story_16x9.mp4`).
+     2. **`multi-ep` (แบ่งหลาย EP แยกตอน):** Split into N standalone episodes (e.g., ~45–60 min/EP: EP.1, EP.2, …, EP.N) for daily/weekly release without a combined omnibus.
+     3. **`multi-ep-plus-omnibus` (แบ่งหลาย EP + คลิปรวมจบ):** Produce N separate episodes PLUS 1 seamless Full Omnibus video (e.g., 4 EPs + 1 Full Omnibus = 5 YouTube videos).
+     4. **`custom` (กำหนดเอง):** User specifies exact number of EPs, target duration per EP, or chapter split points.
+   - **Clean Multi-EP Architecture (when `multi-ep` or `multi-ep-plus-omnibus` is chosen):**
+     - Keep `part01..partNN` strictly **pure chapter audio & visuals** (NEVER bake EP 2..N recap hooks into `part07`, `part13`, etc. — keeps the Full Omnibus seamless!).
      - Store per-EP opening hooks separately in `audio/episodes/ep01_hook_master.m4a`..`epNN_hook_master.m4a` + `assets/inserts/ep01_hook.jpg`..`epNN_hook.jpg`, and list each EP's part range in `episodes/ep01.json`..`epNN.json`.
-     - Render `part01..partNN` **ONCE** on RunPod, then run `templates/concat-episodes.ps1` locally to render the short ~28s EP hooks in ~5s and stream-copy (`-c copy`, 0 re-encode) all **N Episodes + 1 Seamless Full Omnibus** into `renders/final_videos/`.
+     - Render `part01..partNN` **ONCE** on RunPod, then run `templates/concat-episodes.ps1` locally to render the short ~28s EP hooks in ~5s and stream-copy (`-c copy`, 0 re-encode) the chosen **N Episodes (+ Full Omnibus if selected)** into `renders/final_videos/`.
 3. **Narration style:**
    - **5–10s Micro-Hook (`0:00–0:10`, `80–150` Thai chars, 2–3 sentences):** (1) Instant curiosity paradox/conflict -> (2) Explicitly name the story -> (3) Smooth half-line bridge straight into Act 1.
    - **Unabridged, chronological, raw & faithful:** Keep canonical dark/dramatic events intact without sanitizing, fabricating twists, or adding personal morals.
@@ -73,6 +78,12 @@ Before creating any art, rigs, or queues, confirm:
    3. **Option C — True Hybrid 80/20**
    4. **Option D — Full 3D Cinema (`engine-3d/`)**
 5. **Proactively recommend a story-matched Theme Pack** (`T1`–`T6`) and check `channel_style_history.json` so consecutive stories never repeat the same visual identity.
+6. **Thumbnail Style Choice (`thumbnailStyle` — MUST ASK USER BEFORE GENERATING THUMBNAILS):**
+   - Let the user choose their preferred `1280×720` thumbnail style at Step 0 (or confirm again before Step 7 if skipped earlier):
+     1. **`thai-headline` (พาดหัวไทย High-CTR):** Bold, crisp Thai hook headline (2–4 punchy words + optional EP badge) designed for maximum Thai-audience CTR.
+     2. **`global-zero-text` (ไร้ภาษาไทย / Auto-Dub Ready):** Strictly ZERO Thai text; pure dramatic visual contrast + optional universal numbers/symbols only (`VS`, `?`, `1884`, `E=mc²`) for YouTube Auto-Dub global audiences.
+     3. **`clean-art` (ภาพล้วนไร้ตัวอักษร):** Pure cinematic movie-poster artwork with zero text or symbols.
+     4. **`dual-pack` (ทำทั้ง 2 แบบ) / `custom` (กำหนดเอง):** Deliver both `thai-headline` and `global-zero-text` versions, or follow custom text/layout instructions from the user.
 
 ---
 
@@ -173,7 +184,7 @@ node scripts\qa-series.mjs --all --check-rig --check-meta --check-shorts
 ## Step 7: Publishing Pack (Thumbnail, HQ Shorts, Metadata & Roadmap)
 
 1. **YouTube YPP Originality:** Unique theme pack, fresh named lead cast per story, clean `-14` to `-16 LUFS` broadcast audio.
-2. **Global Zero-Thai-Text High-CTR Thumbnail (`1280×720`):** Strictly ZERO Thai text on thumbnails (YouTube Auto-Dub ready); optional universal numbers/symbols only (`VS`, `?`, `1884`, `E=mc²`); keep bottom-right timestamp zone clear (`x > 1060, y > 610`).
+2. **User-Selected High-CTR Thumbnail (`1280×720`):** Match the user's chosen `thumbnailStyle` from Step 0 (`thai-headline` / `global-zero-text` / `clean-art` / `dual-pack` / `custom` — ask first if not yet chosen). When split into multiple EPs (or EPs + Omnibus), generate a distinct cohesive thumbnail for each video, locked to Phase 1 character/location refs, and always keep the bottom-right timestamp zone clear (`x > 1060, y > 610`).
 3. **Native `9:16` Shorts (`1080×1920 @ 60fps` — Day-1 Companion Funnel):** Dedicated 45–90s `cliffhanger-teaser` script (NEVER chop long audio unless requested), native `9:16` keyframes, `qa-series.mjs --check-shorts`, RunPod `--only shorts`, mandatory `0` mid-video black scenes via `blackdetect`.
 4. **`YOUTUBE_METADATA.md`:** All titles `<= 95` UTF-16 chars (first 40 chars = Hook), separate YouTube description (with `00:00` Chapters) vs Facebook description (**ZERO timestamps**), copyrighted-source hygiene when applicable.
 5. **Roadmap Auto-Update:** Mark completed story `- [ ]` -> `- [x]` in `YEAR_CONTENT_ROADMAP_52WEEKS.md`.
