@@ -2,7 +2,9 @@
 .SYNOPSIS
   Assemble Multi-EP videos + 1 Seamless Full Omnibus MP4 from RunPod-rendered part01..partNN_16x9.mp4.
   Reads stories/<slug>/episodes/ep*.json automatically (each with "episode", "parts", "hookVisual", "hookAudio").
-  Renders short ~28s EP hooks locally via FFmpeg matching rendered part FPS, then instant -c copy concat!
+  Auto-prefers animated 30s chained video intro (assets/episodes/epXX_hook.mp4) when present, falling back to
+  epXX_hook.jpg, matches exact FPS & video_track_timescale from part01_16x9.mp4, then instant -c copy concat
+  with mandatory Video-vs-Audio duration sync verification!
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File stories\<slug>\scripts\concat-episodes.ps1
@@ -32,17 +34,21 @@ if ($epFiles.Count -eq 0) {
     exit 1
 }
 
-# Detect FPS from part01_16x9.mp4
+# Detect EXACT FPS and video_track_timescale (time_base) from part01_16x9.mp4
 $firstPart = Join-Path $RendersDir "part01_16x9.mp4"
 if (-not (Test-Path $firstPart)) {
     Write-Error "Missing $firstPart — run runpod-runner.mjs first!"
     exit 1
 }
-$fpsRaw = & ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of default=noprint_wrappers=1:nokey=1 $firstPart
+$fpsRaw = (& ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of default=noprint_wrappers=1:nokey=1 $firstPart).Trim()
 $fpsNum = 30
-if ($fpsRaw -match "^(\d+)/(\d+)$") { $fpsNum = [int]([double]$Matches[1] / [double]$Matches[2]) }
+if ($fpsRaw -match "^(\d+)/(\d+)$") { $fpsNum = [int][math]::Round([double]$Matches[1] / [double]$Matches[2]) }
 elseif ($fpsRaw -match "^\d+$") { $fpsNum = [int]$fpsRaw }
-Write-Host "Detected rendered parts FPS: $fpsNum" -ForegroundColor Cyan
+
+$tbRaw = (& ffprobe -v error -select_streams v:0 -show_entries stream=time_base -of default=noprint_wrappers=1:nokey=1 $firstPart).Trim()
+$partTimescale = 15360
+if ($tbRaw -match "^1/(\d+)$") { $partTimescale = [int]$Matches[1] }
+Write-Host "Detected rendered parts -> FPS: $fpsNum | video_track_timescale: $partTimescale ($tbRaw)" -ForegroundColor Cyan
 
 function Join-Videos([string]$OutName, [string[]]$Files) {
     $listPath = Join-Path $HooksDir "$OutName.txt"
@@ -51,8 +57,18 @@ function Join-Videos([string]$OutName, [string[]]$Files) {
     $dst = Join-Path $OutDir $OutName
     Write-Host "Concatenating -> $OutName ($($Files.Count) clips)..." -ForegroundColor Green
     & ffmpeg -y -v error -f concat -safe 0 -i $listPath -c copy -movflags +faststart $dst
+
+    # Mandatory Video vs Audio sync verification (prevents timescale-mismatch DTS crush!)
+    $vDur = [double](& ffprobe -v error -select_streams v:0 -show_entries stream=duration -of default=noprint_wrappers=1:nokey=1 $dst).Trim()
+    $aDur = [double](& ffprobe -v error -select_streams a:0 -show_entries stream=duration -of default=noprint_wrappers=1:nokey=1 $dst).Trim()
+    $diff = [math]::Abs($vDur - $aDur)
     $szMB = [math]::Round((Get-Item $dst).Length / 1MB, 1)
-    Write-Host "  OK: $dst ($szMB MB)" -ForegroundColor Cyan
+
+    if ($diff -gt 2.0) {
+        Write-Error "SYNC ERROR in $OutName : video=${vDur}s vs audio=${aDur}s (diff=${diff}s)! Check hook/part timescales."
+        exit 1
+    }
+    Write-Host "  [SYNC OK] $dst ($szMB MB | video=$($vDur.ToString('F1'))s == audio=$($aDur.ToString('F1'))s)" -ForegroundColor Cyan
 }
 
 $allPartMp4s = @()
@@ -63,22 +79,42 @@ foreach ($ef in $epFiles) {
     $epIdx++
     $spec = Get-Content -Raw -Encoding UTF8 $ef.FullName | ConvertFrom-Json
     $epId = $spec.episode
+    $hookVidCandidates = @(
+        (Join-Path $ProjectDir "assets\episodes\${epId}_hook.mp4"),
+        (Join-Path $ProjectDir "assets\inserts\${epId}_hook.mp4")
+    )
+    $hookVid = $hookVidCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
     $hookImg = Join-Path $ProjectDir "assets\inserts\${epId}_hook.jpg"
     $hookAud = Join-Path $ProjectDir "audio\episodes\${epId}_hook_master.m4a"
     if (-not (Test-Path $hookAud)) { $hookAud = Join-Path $ProjectDir "audio\episodes\${epId}_hook.m4a" }
 
     $epClips = @()
-    if ((Test-Path $hookImg) -and (Test-Path $hookAud)) {
+    if ((Test-Path $hookAud) -and ($hookVid -or (Test-Path $hookImg))) {
         $outHook = Join-Path $HooksDir "${epId}_hook.mp4"
-        $durStr = & ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 $hookAud
+        $durStr = (& ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 $hookAud).Trim()
         $dur = [double]$durStr
-        $frames = [int][math]::Ceiling($dur * $fpsNum)
-        Write-Host "Rendering intro hook: ${epId}_hook.mp4 ($($dur.ToString('F2'))s @ ${fpsNum}fps)..." -ForegroundColor Yellow
-        $vf = "scale=2112:1188:force_original_aspect_ratio=increase,crop=2112:1188,zoompan=z='min(1.0+0.08*on/$frames,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1920x1080:fps=$fpsNum,fade=t=in:st=0:d=0.6,fade=t=out:st=$($dur - 0.5):d=0.5,format=yuv420p"
-        & ffmpeg -y -v error -loop 1 -i $hookImg -i $hookAud `
-            -vf $vf -t $durStr `
-            -c:v libx264 -preset fast -crf 18 -r $fpsNum -pix_fmt yuv420p -video_track_timescale ($fpsNum * 1000) `
-            -c:a aac -b:a 192k -ar 48000 -ac 2 -movflags +faststart -shortest $outHook
+
+        if ($hookVid) {
+            Write-Host "Muxing animated video intro: ${epId}_hook.mp4 ($($dur.ToString('F2'))s @ ${fpsNum}fps, timescale=$partTimescale)..." -ForegroundColor Yellow
+            $vf = "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,fps=$fpsNum,fade=t=in:st=0:d=0.5,fade=t=out:st=$($dur - 0.5):d=0.5,format=yuv420p"
+            & ffmpeg -y -v error -i $hookVid -i $hookAud -map 0:v:0 -map 1:a:0 `
+                -vf $vf -t $durStr `
+                -c:v libx264 -preset fast -crf 18 -r $fpsNum -pix_fmt yuv420p `
+                -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 `
+                -video_track_timescale $partTimescale `
+                -c:a aac -b:a 192k -ar 48000 -ac 2 -movflags +faststart -shortest $outHook
+        } else {
+            $frames = [int][math]::Ceiling($dur * $fpsNum)
+            Write-Host "Rendering still intro hook: ${epId}_hook.mp4 ($($dur.ToString('F2'))s @ ${fpsNum}fps, timescale=$partTimescale)..." -ForegroundColor Yellow
+            # 4x oversampling prevents integer-rounding jitter in FFmpeg zoompan
+            $vf = "scale=7680:4320:force_original_aspect_ratio=increase,crop=7680:4320,zoompan=z='min(1.0+0.08*on/$frames,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1920x1080:fps=$fpsNum,fade=t=in:st=0:d=0.6,fade=t=out:st=$($dur - 0.5):d=0.5,format=yuv420p"
+            & ffmpeg -y -v error -loop 1 -i $hookImg -i $hookAud `
+                -vf $vf -t $durStr `
+                -c:v libx264 -preset fast -crf 18 -r $fpsNum -pix_fmt yuv420p `
+                -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 `
+                -video_track_timescale $partTimescale `
+                -c:a aac -b:a 192k -ar 48000 -ac 2 -movflags +faststart -shortest $outHook
+        }
         $epClips += $outHook
         if ($epIdx -eq 1) { $firstHookMp4 = $outHook }
     }
@@ -99,4 +135,4 @@ $omniClips = if ($firstHookMp4) { @($firstHookMp4) + $allPartMp4s } else { $allP
 $omniNum = "{0:D2}" -f ($epIdx + 1)
 Join-Videos "${omniNum}_${Slug}_FULL_OMNIBUS.mp4" $omniClips
 
-Write-Host "`nALL $($epIdx + 1) FINAL VIDEOS READY in: $OutDir" -ForegroundColor Green
+Write-Host "`nALL $($epIdx + 1) FINAL VIDEOS READY & SYNC-VERIFIED in: $OutDir" -ForegroundColor Green

@@ -67,7 +67,7 @@ Before creating any art, rigs, or queues, confirm:
      4. **`custom` (กำหนดเอง):** User specifies exact number of EPs, target duration per EP, or chapter split points.
    - **Clean Multi-EP Architecture (when `multi-ep` or `multi-ep-plus-omnibus` is chosen):**
      - Keep `part01..partNN` strictly **pure chapter audio & visuals** (NEVER bake EP 2..N recap hooks into `part07`, `part13`, etc. — keeps the Full Omnibus seamless!).
-     - Store per-EP opening hooks separately in `audio/episodes/ep01_hook_master.m4a`..`epNN_hook_master.m4a` + `assets/inserts/ep01_hook.jpg`..`epNN_hook.jpg`, and list each EP's part range in `episodes/ep01.json`..`epNN.json`.
+     - Store per-EP opening hooks separately in `audio/episodes/ep01_hook_master.m4a`..`epNN_hook_master.m4a` + **`assets/episodes/ep01_hook.mp4`..`epNN_hook.mp4`** (recommended **30s Seamless Chained Video Intro**: Keyframe 1 locked to Phase 1 refs → 10s Video 1 → extend via `video_references` to 20s → extend to 30s matching the 3 narration beats of `hookScript`; `concat-episodes.ps1` auto-detects `epXX_hook.mp4` first and falls back to `assets/inserts/epXX_hook.jpg` only if no video hook exists), and list each EP's part range in `episodes/ep01.json`..`epNN.json`.
      - Render `part01..partNN` **ONCE** on RunPod, then run `templates/concat-episodes.ps1` locally to render the short ~28s EP hooks in ~5s and stream-copy (`-c copy`, 0 re-encode) the chosen **N Episodes (+ Full Omnibus if selected)** into `renders/final_videos/`.
 3. **Narration style:**
    - **5–10s Micro-Hook (`0:00–0:10`, `80–150` Thai chars, 2–3 sentences):** (1) Instant curiosity paradox/conflict -> (2) Explicitly name the story -> (3) Smooth half-line bridge straight into Act 1.
@@ -176,7 +176,7 @@ node scripts\qa-series.mjs --all --check-rig --check-meta --check-shorts
   ```powershell
   powershell -ExecutionPolicy Bypass -File stories\<slug>\scripts\concat-episodes.ps1
   ```
-  Renders short ~28s EP hooks locally in ~5–8s and stream-copies (`-c copy`, 0 re-encode) all EP1..N + seamless Full Omnibus MP4s into `stories\<slug>\renders\final_videos\`.
+  Auto-uses animated `assets/episodes/epXX_hook.mp4` (30s chained video intro) if present — or falls back to `epXX_hook.jpg` — matches exact `r_frame_rate` & `video_track_timescale` from `part01_16x9.mp4` (muxing `-map 0:v:0 -map 1:a:0` onto `epXX_hook_master.m4a`), stream-copies (`-c copy`, 0 re-encode) all EP1..N + seamless Full Omnibus MP4s into `stories\<slug>\renders\final_videos\`, and verifies `|video_dur - audio_dur| <= 2.0s` (`[SYNC OK]`).
 - **Fallback Only:** Colab 0-Click (`scripts/colab-runner.mjs`) or Local Offline (`scripts/render-all.ps1`).
 
 ---
