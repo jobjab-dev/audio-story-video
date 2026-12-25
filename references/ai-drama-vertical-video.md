@@ -58,6 +58,34 @@ Size each clip dynamically to fit the emotional beat and target video generator 
 
 ---
 
+### Law E — Continuous 20–30s Scene-Block Chaining (Anti-Choppy Cut Law)
+- **NEVER cut to a Fresh Keyframe every single 8–10s shot.** Cutting back and forth on every single clip makes AI drama feel disjointed and choppy.
+- **Structure every episode into `20–30s` Continuous Scene Blocks (2–3 Chained Clips per Camera Setup):**
+  - Keep the **same 1–2 characters** in one continuous camera setup for **2–3 consecutive clips** using **Last-Frame Chaining** (FFmpeg `startFrame` in Google Flow OR `video_references` extension in Gemini) so emotional momentum builds smoothly without jarring cuts.
+  - Example pacing: `Block 1 (20–30s: Grandma + Pim at table)` ➔ `Block 2 (20s: Pim + Somsri bowl crash & fake fall)` ➔ `Block 3 (20s: Keng + Pim confrontation)` ➔ `Block 4 (30s: Keng + Grandma iron gate expulsion in rain)`.
+  - Cut to a **Fresh Phase-1-Locked Keyframe** ONLY when moving to a new Scene Block (new character pair, new location/reverse angle, or after max 3 chained clips to re-anchor facial fidelity).
+
+---
+
+---
+
+## 2B. Film Director & Blocking Craft (หลักผู้กำกับหนังมืออาชีพสำหรับละคร AI)
+
+Apply real live-action film directing & editing grammar so episodes play like broadcast cinema instead of disconnected talking-head AI clips:
+
+1. **Action-with-Target Blocking Law (ห้ามวิ่ง/ก้มเข้าหาความว่างเปล่านอกเฟรม):**
+   - Whenever Character A rushes to help, confront, grab, or hand an object to Character B, **stage BOTH Character B (target in foreground) AND Character A (entering midground/background) inside the SAME keyframe** using foreground-to-background depth.
+   - **FORBIDDEN:** Staging an actor kneeling or reaching toward an empty off-camera floor — AI loses spatial context and makes the actor look like they are picking up random objects off the ground.
+2. **Cut on Action & Trim-the-Fat Editing Law (ตัดตามบริบท ไม่จำเป็นต้องใช้เต็ม 10 วิ):**
+   - **Never force a full 8s or 10s clip onto the timeline** if the dramatic beat ends at 4–6s or the tail starts drifting/wandering.
+   - Always trim dead air at the head/tail and **cut on physical action** (cut right as a door slams, right as hands catch someone, or 0.4–0.6s after the final emotional syllable lands). Keep full 10s/20s/30s holds **only** when every second carries genuine tension or acting.
+3. **180-Degree Eyeline & Spatial Continuity Law:**
+   - Lock a consistent floor plan per scene (e.g., Kitchen: Grandma Jan = Screen Left, Pim = Screen Right, Doorway = Center-Back) so every Shot / Reverse-Shot eyeline matches seamlessly.
+4. **Action–Reaction Rhythm (ไม่ให้มีแต่ฉากยืนพูดทุกช็อต):**
+   - Balance **70–80% Dialogue Beats** with **20–30% Pure Action / Silent Reaction Beats** (`2–5s` trimmed clips: bursting through doors, knocking over bowls, trembling hands clenching in rain, stunned silence) so the story breathes like a real movie.
+
+---
+
 ## 3. Audio Architecture (Native Video Speech vs. Multi-Voice Gemini TTS + SFX)
 
 ### Option 1: Native Video Speech (Fastest — Zero Separate TTS Needed)
