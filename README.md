@@ -25,3 +25,9 @@ An AI agent skill for turning any narrated audio file (1–4+ hours) into a stud
 - `templates/render-all.ps1` — Portable sequential offline batch renderer (`-Fps`, `-SpliceCutscenes`, `-MasterAudio`, `-Concat`, `-DryRun`)
 - `templates/qa-series.mjs` — Fast 0-Chrome QA gate (`--all --check-flow --check-rig --check-meta --check-shorts`)
 - `templates/engine.js`, `templates/anim-helpers.js`, `templates/fx.css`, `templates/story-config.example.js`, `templates/build-character-rig.mjs`, `templates/build-series.mjs`, `templates/mix-soundscape.mjs`, `templates/render-shorts.ps1`, `templates/shorts-template/`, `templates/thumbnail-template/`
+
+## New in v3.1 — Vertical `9:16` Full-Video AI Drama Mode (`references/ai-drama-vertical-video.md`)
+
+- **Flexible Full-Video AI Drama (`Option E`):** Built for 1–2 hour vertical `9:16` Facebook drama series (8–10 min/EP) supporting **Google Flow** (Veo 3.1 `4–8s` / Omni 1.2 Flash `3–15s`) AND **Gemini native video tools** (`10s` + extension) using `photorealistic-cinema` 3-view Actor Casting Sheets + Fresh Keyframe ➔ Last-Frame Chaining (`16–30s+` extended drama holds).
+- **Zero-Drift Anti-Voice-Swap Laws:** Enforces **Max 1–2 Characters/Frame**, **1 Primary Speaker/Shot**, and a **Duration-Matched Thai Speech Budget** (`4–6s`: `15–28` chars, `8s`: `25–42` chars, `10s`: `35–55` chars, `12–15s`: `50–80` chars) so clips finish every line cleanly without mid-sentence cutoff or speaker confusion.
+- **Dual Audio Support:** Supports **Native Video Speech** (skip separate TTS when Flow/Gemini video speaks Thai natively) OR **Multi-Voice Gemini TTS + SFX Cue Layer** (`Charon`, `Gacrux`, `Aoede`, `Despina`, `Fenrir`, `Leda` + FFmpeg SFX/BGM mix).
